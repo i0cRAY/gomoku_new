@@ -29,6 +29,7 @@ struct ViewSpec {
     SkillId skill = SkillId::Dominate;
     int energy = 4;  // A9a：下子後仍 ≥ 技能消耗，可以照常下子
     TimeMs cooldownRemaining = 0;  // 0：下子間隔已過
+    TimeMs regenProgress = 0;      // 正在累積的那一格已經過的時間（E2）
     std::vector<Pos> zones = {};   // 對手（白）的禁區，尚未到期
     int dominateCharges = 3;  // 次數還沒用完，不觸發 A8a；要測霸道時設為 0
     bool destroyUsed = false;
@@ -45,6 +46,7 @@ PlayerView viewOf(const ViewSpec& spec) {
     v.self.energy = spec.energy;
     v.self.skill = spec.skill;
     v.placeCooldownRemaining = spec.cooldownRemaining;
+    v.self.regenProgress = spec.regenProgress;
     v.self.dominateCharges = spec.dominateCharges;
     v.self.destroyUsed = spec.destroyUsed;
     for (Pos p : spec.zones) {
@@ -1180,3 +1182,141 @@ TEST(AIDecisionTest, A20_ComesBeforeA7) {
         EXPECT_FALSE(opponentHasVcf(spec, action)) << seed;
     }
 }
+
+// ---- A2、A17、A18：決策時機（T27） ----
+
+namespace {
+
+AIEngine timedEngine(DecisionTiming timing, TimeMs reaction = kReaction) {
+    MatchConfig match;
+    match.ai.decisionTiming = timing;
+    match.ai.reactionTime = reaction;
+    return AIEngine(PlayerId::Black, match, 1);
+}
+
+// 對手開局 0 格、2000 才有第一格（P4：第一子沒有下子間隔）；R = 3：A9 會保留，只有 A17 會下
+AIEngine timedEngineVsEmptyOpponent(DecisionTiming timing, TimeMs reaction = kReaction) {
+    MatchConfig match;
+    match.startEnergy = 0;
+    match.ai.reserveEnergy = 3;
+    match.ai.decisionTiming = timing;
+    match.ai.reactionTime = reaction;
+    return AIEngine(PlayerId::Black, match, 1);
+}
+
+constexpr TimeMs kCooldown = 500;  // spec §5
+
+}  // namespace
+
+TEST(AIDecisionTest, A2_DefaultTimingIsFixed) {
+    EXPECT_EQ(AIConfig{}.decisionTiming, DecisionTiming::Fixed);
+}
+
+TEST(AIDecisionTest, A2_FixedTimingWaitsForNextReaction) {
+    AIEngine ai = timedEngine(DecisionTiming::Fixed);
+    ViewSpec spec{{""}};
+    spec.now = 0;
+    ASSERT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+    spec.rows = {"", "", "", "", "", "", "", ".......X"};
+    spec.now = kReaction;
+    spec.cooldownRemaining = kCooldown - kReaction;
+    EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);  // 想下子但下子間隔未過
+    spec.now = kCooldown;
+    spec.cooldownRemaining = 0;
+    EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);  // 下一次決策在 700
+    spec.now = 2 * kReaction;
+    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+}
+
+TEST(AIDecisionTest, A2_CooldownTimingDecidesWhenCooldownEnds) {
+    for (DecisionTiming timing : {DecisionTiming::Cooldown, DecisionTiming::Ready}) {
+        AIEngine ai = timedEngine(timing);
+        ViewSpec spec{{""}};
+        spec.now = 0;
+        ASSERT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+        spec.rows = {"", "", "", "", "", "", "", ".......X"};
+        spec.now = kReaction;
+        spec.cooldownRemaining = kCooldown - kReaction;
+        EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
+        spec.now = kCooldown;
+        spec.cooldownRemaining = 0;
+        EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value()) << static_cast<int>(timing);
+    }
+}
+
+TEST(AIDecisionTest, A2_ReadyTimingDecidesWhenEnergyArrives) {
+    // 對手有 1 個成五點（A5）但自己能量 0；下一格在 420 回來，下一個 tick 是 450
+    ViewSpec spec = rowSpec("XOOOO....");
+    spec.energy = 0;
+    spec.now = 0;
+    spec.regenProgress = 2000 - 420;
+
+    AIEngine ready = timedEngine(DecisionTiming::Ready);
+    AIEngine cooldown = timedEngine(DecisionTiming::Cooldown);
+    AIEngine fixed = timedEngine(DecisionTiming::Fixed);
+    for (AIEngine* ai : {&ready, &cooldown, &fixed}) {
+        EXPECT_EQ(ai->decide(viewOf(spec)), std::nullopt);
+    }
+    spec.now = kReaction;
+    spec.regenProgress = 2000 - 70;
+    for (AIEngine* ai : {&ready, &cooldown, &fixed}) {
+        EXPECT_EQ(ai->decide(viewOf(spec)), std::nullopt);
+    }
+    spec.now = 450;
+    spec.energy = 1;
+    spec.regenProgress = 30;
+    EXPECT_EQ(placedAt(ready.decide(viewOf(spec))), std::optional<Pos>(Pos{5, 7}));
+    EXPECT_EQ(cooldown.decide(viewOf(spec)), std::nullopt);  // 只提早等下子間隔，不等能量
+    EXPECT_EQ(fixed.decide(viewOf(spec)), std::nullopt);
+}
+
+TEST(AIDecisionTest, A2_NotWantingToPlaceKeepsReactionTime) {
+    for (DecisionTiming timing : {DecisionTiming::Cooldown, DecisionTiming::Ready}) {
+        AIEngine ai = timedEngine(timing);
+        ViewSpec spec = rowSpec(".....X...");
+        spec.now = 0;
+        spec.energy = 2;  // A15：下完剩 1 < R = 2，不下
+        EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
+        spec.now = 100;
+        spec.energy = 4;
+        EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt) << static_cast<int>(timing);  // 照常等反應時間
+        spec.now = kReaction;
+        EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value()) << static_cast<int>(timing);
+    }
+}
+
+TEST(AIDecisionTest, A17_WindowFollowsDecisionTiming) {
+    // 1400 時：對手 2000 才能下子。cooldown／ready 的時間窗 500（到 1900）對手來不及，強攻；
+    // fixed 350 的時間窗 700（到 2100）對手來得及；fixed 250 的時間窗 500
+    ViewSpec spec = rowSpec("...XX....");
+    spec.now = 1400;
+    spec.energy = 3;
+    for (DecisionTiming timing : {DecisionTiming::Cooldown, DecisionTiming::Ready}) {
+        AIEngine ai = timedEngineVsEmptyOpponent(timing);
+        EXPECT_TRUE(formsPattern(spec, ai.decide(viewOf(spec)), Pattern::OpenThree)) << static_cast<int>(timing);
+    }
+    AIEngine fixed = timedEngineVsEmptyOpponent(DecisionTiming::Fixed);
+    EXPECT_EQ(fixed.decide(viewOf(spec)), std::nullopt);
+    AIEngine fast = timedEngineVsEmptyOpponent(DecisionTiming::Fixed, 250);
+    EXPECT_TRUE(formsPattern(spec, fast.decide(viewOf(spec)), Pattern::OpenThree));
+}
+
+TEST(AIDecisionTest, A17_FixedWindowIsFirstDecisionAfterCooldown) {
+    // fixed 350：下一子實際在 700 後（不是 500 + 350 = 850）。1250 + 700 = 1950 < 2000，強攻
+    AIEngine ai = timedEngineVsEmptyOpponent(DecisionTiming::Fixed);
+    ViewSpec spec = rowSpec("...XX....");
+    spec.now = 1250;
+    spec.energy = 3;
+    EXPECT_TRUE(formsPattern(spec, ai.decide(viewOf(spec)), Pattern::OpenThree));
+}
+
+TEST(AIDecisionTest, A18_WindowFollowsDecisionTiming) {
+    ViewSpec spec = rowSpec("OXXX.....");
+    spec.now = 1400;
+    spec.energy = 2;
+    AIEngine ready = timedEngineVsEmptyOpponent(DecisionTiming::Ready);
+    EXPECT_TRUE(formsPattern(spec, ready.decide(viewOf(spec)), Pattern::Four));
+    AIEngine fixed = timedEngineVsEmptyOpponent(DecisionTiming::Fixed);
+    EXPECT_EQ(fixed.decide(viewOf(spec)), std::nullopt);
+}
+

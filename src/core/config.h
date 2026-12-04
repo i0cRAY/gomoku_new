@@ -39,8 +39,13 @@ struct PatternScores {
     int two = 10;
 };
 
+// spec A2 的決策時機（T27 比較用）。決策選了下子但不能下時，下一次決策的時間：
+// fixed：照反應時間；cooldown：下子間隔結束（若比反應時間早）；ready：下子間隔結束與下一格能量回來兩者較晚者（同上）
+enum class DecisionTiming { Fixed, Cooldown, Ready };
+
 struct AIConfig {
     TimeMs reactionTime = 350;   // spec A2，不分難度
+    DecisionTiming decisionTiming = DecisionTiming::Fixed;  // spec A2 ⚠️待確認（T27 依跑分結果決定）
     double defenseWeight = 0.8;  // spec A10
     int destroyMinGain = 3;      // spec A8b：主動摧毀的最低「對手子 − 己方子」⚠️待確認
     bool useSkills = true;       // false：不用技能，A15 也不考慮技能消耗；只給 ai_arena 的無技能跑分（spec §11）

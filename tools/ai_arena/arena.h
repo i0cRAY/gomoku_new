@@ -6,12 +6,13 @@
 #include <string>
 #include <vector>
 
+#include "core/config.h"
 #include "core/types.h"
 
 // AI 對戰跑分（spec §11、design §4.8）：A、B 兩個 AI 用 GameController 對戰，統計 A 方的勝率
 
-// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25：凍結的 T25AI（T26a）
-enum class ArenaEngine { New, Baseline, T25 };
+// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25、t26：凍結的 T25AI（T26a）、T26AI（T27）
+enum class ArenaEngine { New, Baseline, T25, T26 };
 enum class ArenaSkill { None, Random, Dominate, Destroy };  // none：雙方都不用技能（AIConfig::useSkills = false）
 
 struct ArenaOptions {
@@ -23,6 +24,8 @@ struct ArenaOptions {
     ArenaEngine b = ArenaEngine::Baseline;
     std::optional<int> reserve;  // 指定 new 的保留能量 R（spec A15），沒指定用 AIConfig 預設
     std::optional<int> vcfMargin;  // 指定 new 的 vcfDefenseMargin（spec A20）
+    std::optional<TimeMs> reaction;          // 指定 new 的反應時間（spec A2）
+    std::optional<DecisionTiming> timing;    // 指定 new 的決策時機（spec A2）
 };
 
 // 解析命令列參數（不含程式名稱）；不合法時回傳 nullopt，原因寫進 error

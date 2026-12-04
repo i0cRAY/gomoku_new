@@ -137,6 +137,7 @@ Pattern twoLevel(Line line) {
 AIEngine::AIEngine(PlayerId self, const MatchConfig& match, std::uint32_t seed)
     : self(self),
       reactionTime(match.ai.reactionTime),
+      decisionTiming(match.ai.decisionTiming),
       regenInterval(match.regenInterval),
       placeCooldown(match.placeCooldown),
       defenseWeight(match.ai.defenseWeight),
@@ -159,27 +160,41 @@ SkillId AIEngine::chooseSkill() {
 }
 
 void AIEngine::newGame() {
-    lastDecision.reset();
+    nextDecision.reset();
     opponentModel.reset();
 }
 
-// 決策優先順序 A4 → A5 → A8a → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
-// 任何下子動作在不能下子時都改為本次不行動。所有「下在某格」的候選都先排除對手的禁區（A5a）
 std::optional<Action> AIEngine::decide(const PlayerView& view) {
     if (view.status != GameStatus::Running) {
         return std::nullopt;
     }
     opponentModel.observe(view);  // A14：每次 tick 都觀察，不受反應時間限制
-    if (lastDecision && view.now - *lastDecision < reactionTime) {
+    if (nextDecision && view.now < *nextDecision) {
         return std::nullopt;  // A2
     }
-    lastDecision = view.now;  // 不行動也算一次決策
+    wantedToPlace = false;
+    const std::optional<Action> action = chooseAction(view);
+    nextDecision = view.now + reactionTime;  // 不行動也算一次決策
+    if (!action && wantedToPlace) {
+        if (const auto ready = placeableIn(view)) {
+            nextDecision = std::min(*nextDecision, view.now + *ready);
+        }
+    }
+    return action;
+}
 
+// 決策優先順序 A4 → A5 → A8a → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
+// 任何下子動作在不能下子時都改為本次不行動。所有「下在某格」的候選都先排除對手的禁區（A5a）
+std::optional<Action> AIEngine::chooseAction(const PlayerView& view) {
     const Board& board = view.board;
     const std::vector<Pos> zones = opponentZones(view);
     const bool placeable = canPlace(view);
     auto place = [&](std::optional<Pos> pos) -> std::optional<Action> {
-        if (!pos || !placeable) {
+        if (!pos) {
+            return std::nullopt;
+        }
+        if (!placeable) {
+            wantedToPlace = true;
             return std::nullopt;
         }
         return PlaceAction{self, *pos};
@@ -245,7 +260,11 @@ std::optional<Action> AIEngine::decide(const PlayerView& view) {
         }
     }
     // A9、A15、A19a
-    if (!placeable || !keepsReserve(view) || chargeForVcf) {
+    if (!keepsReserve(view) || chargeForVcf) {
+        return std::nullopt;
+    }
+    if (!placeable) {
+        wantedToPlace = true;  // 不必算出是哪一格（A2 只看想不想下）
         return std::nullopt;
     }
     return place(bestPlacement(board, zones));
@@ -335,9 +354,34 @@ bool AIEngine::canFollowOpenFour(const PlayerView& view) const {
     return opponentModel.placementsWithin(nextEnergy + placeCooldown) <= 1;
 }
 
-// A17、A18：對手在「下子間隔 + 自己的反應時間」內不能應對（A14a）
+// A2：想下子但不能下時，還要多久才能下（fixed、或 cooldown 時能量不足：不提早）
+std::optional<TimeMs> AIEngine::placeableIn(const PlayerView& view) const {
+    const TimeMs cooldown = std::max<TimeMs>(view.placeCooldownRemaining, 0);
+    switch (decisionTiming) {
+        case DecisionTiming::Fixed:
+            return std::nullopt;
+        case DecisionTiming::Cooldown:
+            return view.self.energy >= kPlaceEnergy ? std::optional<TimeMs>(cooldown) : std::nullopt;
+        case DecisionTiming::Ready: {
+            const TimeMs energy = view.self.energy >= kPlaceEnergy ? 0 : regenInterval - view.self.regenProgress;
+            return std::max(cooldown, energy);
+        }
+    }
+    return std::nullopt;
+}
+
+// A17、A18：下完一子後，自己下一子實際能下的時間。fixed 時是反應時間的倍數中第一個 ≥ 下子間隔的值，
+// cooldown、ready 時就是下子間隔
+TimeMs AIEngine::followUpDelay() const {
+    if (decisionTiming != DecisionTiming::Fixed) {
+        return placeCooldown;
+    }
+    return (placeCooldown + reactionTime - 1) / reactionTime * reactionTime;
+}
+
+// A17、A18：對手在自己下一子之前不能應對（A14a）
 bool AIEngine::opponentCannotRespond() const {
-    return !opponentModel.canRespondWithin(placeCooldown + reactionTime, countOpponentDestroy);
+    return !opponentModel.canRespondWithin(followUpDelay(), countOpponentDestroy);
 }
 
 std::vector<Pos> AIEngine::cellsForming(const Board& board, PlayerId player, Pattern pattern,
@@ -468,6 +512,7 @@ std::optional<Action> AIEngine::respondToFivePoints(const PlayerView& view, cons
         }
     }
     if (!placeable || blockable.empty()) {
+        wantedToPlace = wantedToPlace || !blockable.empty();
         return std::nullopt;
     }
     std::optional<Pos> best;

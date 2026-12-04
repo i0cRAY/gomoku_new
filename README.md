@@ -88,14 +88,14 @@ ctest --test-dir build --output-on-failure   # 測試（沒有螢幕的環境請
 
 ## AI 對戰跑分
 
-`ai_arena` 讓目前的 AI（`new`）和凍結的基準 AI（`baseline`，T24 時的版本）大量對戰，用來判斷 AI 有沒有變強（spec §11）；也可以和凍結的前一版（`t25`，T25 時的版本）直接對打。規則和人機模式完全相同，只是時間用模擬的，所以一場只要零點幾秒。請用 Release 建置：
+`ai_arena` 讓目前的 AI（`new`）和凍結的基準 AI（`baseline`，T24 時的版本）大量對戰，用來判斷 AI 有沒有變強（spec §11）；也可以和凍結的前一版（`t25`、`t26`，T25、T26 時的版本）直接對打。規則和人機模式完全相同，只是時間用模擬的，所以一場只要零點幾秒。請用 Release 建置：
 
 ```bash
 cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build-release -j --target ai_arena
 ./build-release/ai_arena                  # 無技能，限時、達分各 400 場
 ./build-release/ai_arena --skill random   # 雙方隨機選技能（A2a）
-./build-release/ai_arena --b t25          # 和 T25 的版本直接對打
+./build-release/ai_arena --b t26          # 和 T26 的版本直接對打
 ```
 
 |參數|值|預設|
@@ -104,8 +104,10 @@ cmake --build build-release -j --target ai_arena
 |`--mode`|`time`、`score`、`both`|`both`|
 |`--seed S`|亂數種子，同樣的參數一定得到同樣的結果|1|
 |`--skill`|`none`（雙方都不用技能、不保留能量）、`random`、`dominate`、`destroy`|`none`|
-|`--a`、`--b`|`new`、`baseline` 或 `t25`|A 為 `new`、B 為 `baseline`|
+|`--a`、`--b`|`new`、`baseline`、`t25` 或 `t26`|A 為 `new`、B 為 `baseline`|
 |`--reserve R`|`new` 的保留能量（spec A15），用來比較不同的 R|`AIConfig` 的預設值|
+|`--reaction N`|`new` 的反應時間（毫秒，spec A2）|`AIConfig` 的預設值|
+|`--timing`|`new` 的決策時機（spec A2）：`fixed`（照反應時間）、`cooldown`（想下子但下子間隔未過時，提早到下子間隔結束）、`ready`（另外能量不足時提早到下一格能量回來）|`AIConfig` 的預設值|
 |`--vcf-margin M`|`new` 擋對手連續衝四的門檻（spec A20：對手推算能量 ≥ L₀ − M 才擋；很大的值等於一律擋）|`AIConfig` 的預設值|
 
 輸出 A 方的勝率（和局算半場）與 95% 信賴區間、執黑與執白各自的勝率、平均分數與技能次數、被拒絕的請求、沒有結束的場數，以及 `decide` 的計算時間。每次的結果記在 [`docs/ai_benchmark.md`](docs/ai_benchmark.md)。

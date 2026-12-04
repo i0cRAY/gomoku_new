@@ -13,6 +13,7 @@
 #include "core/ai_engine.h"
 #include "core/config.h"
 #include "t25/t25_ai.h"
+#include "t26/t26_ai.h"
 
 namespace {
 
@@ -79,6 +80,11 @@ std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const 
         config.ai = t25::frozenConfig(useSkills);
         return std::make_unique<t25::T25AI>(player, config, seed);
     }
+    if (engine == ArenaEngine::T26) {
+        MatchConfig config = match;
+        config.ai = t26::frozenConfig(useSkills);
+        return std::make_unique<t26::T26AI>(player, config, seed);
+    }
     MatchConfig config = match;
     config.ai.useSkills = useSkills;
     if (options.reserve) {
@@ -86,6 +92,12 @@ std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const 
     }
     if (options.vcfMargin) {
         config.ai.vcfDefenseMargin = *options.vcfMargin;
+    }
+    if (options.reaction) {
+        config.ai.reactionTime = *options.reaction;
+    }
+    if (options.timing) {
+        config.ai.decisionTiming = *options.timing;
     }
     return std::make_unique<AIEngine>(player, config, seed);
 }
@@ -107,11 +119,24 @@ bool finished(GameStatus s) {
 
 const char* modeName(MatchMode mode) { return mode == MatchMode::TimeLimit ? "限時" : "達分"; }
 constexpr std::pair<const char*, ArenaEngine> kEngineNames[] = {
-    {"new", ArenaEngine::New}, {"baseline", ArenaEngine::Baseline}, {"t25", ArenaEngine::T25}};
+    {"new", ArenaEngine::New}, {"baseline", ArenaEngine::Baseline}, {"t25", ArenaEngine::T25},
+    {"t26", ArenaEngine::T26}};
 
 const char* engineName(ArenaEngine engine) {
     for (const auto& [name, e] : kEngineNames) {
         if (e == engine) {
+            return name;
+        }
+    }
+    return "?";
+}
+
+constexpr std::pair<const char*, DecisionTiming> kTimingNames[] = {
+    {"fixed", DecisionTiming::Fixed}, {"cooldown", DecisionTiming::Cooldown}, {"ready", DecisionTiming::Ready}};
+
+const char* timingName(DecisionTiming timing) {
+    for (const auto& [name, t] : kTimingNames) {
+        if (t == timing) {
             return name;
         }
     }
@@ -200,6 +225,21 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
                 return std::nullopt;
             }
             options.reserve = *n;
+        } else if (flag == "--reaction") {
+            const auto n = parsePositive(value);
+            if (!n || *n == 0) {
+                error = "--reaction 必須是正整數（毫秒）";
+                return std::nullopt;
+            }
+            options.reaction = *n;
+        } else if (flag == "--timing") {
+            const auto found = std::find_if(std::begin(kTimingNames), std::end(kTimingNames),
+                                            [&](auto& e) { return value == e.first; });
+            if (found == std::end(kTimingNames)) {
+                error = "--timing 只能是 fixed、cooldown 或 ready";
+                return std::nullopt;
+            }
+            options.timing = found->second;
         } else if (flag == "--vcf-margin") {
             const auto n = parsePositive(value);
             if (!n) {
@@ -233,7 +273,7 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
             const auto found = std::find_if(std::begin(kEngineNames), std::end(kEngineNames),
                                             [&](auto& e) { return value == e.first; });
             if (found == std::end(kEngineNames)) {
-                error = flag + " 只能是 new、baseline 或 t25";
+                error = flag + " 只能是 new、baseline、t25 或 t26";
                 return std::nullopt;
             }
             (flag == "--a" ? options.a : options.b) = found->second;
@@ -247,8 +287,9 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
 
 std::string arenaUsage() {
     return "用法：ai_arena [--games N] [--mode time|score|both] [--seed S]\n"
-           "               [--skill none|random|dominate|destroy] [--a new|baseline|t25] [--b new|baseline|t25]\n"
+           "               [--skill none|random|dominate|destroy] [--a new|baseline|t25|t26] [--b new|baseline|t25|t26]\n"
            "               [--reserve R]（new 的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
+           "               [--reaction N]（new 的反應時間 ms，spec A2）[--timing fixed|cooldown|ready]（new 的決策時機）\n"
            "預設：400 場、兩種模式、seed 1、不用技能、A 為 new、B 為 baseline\n";
 }
 
@@ -332,7 +373,9 @@ std::string formatResult(const ArenaOptions& options, MatchMode mode, const Aren
     std::snprintf(buffer, sizeof buffer, "== %s | A=%s 對 B=%s | 技能 %s | %d 場 | seed %u%s ==\n", modeName(mode),
                   engineName(options.a), engineName(options.b), skillName(options.skill), r.games, options.seed,
                   ((options.reserve ? " | R " + std::to_string(*options.reserve) : std::string()) +
-                   (options.vcfMargin ? " | vcf-margin " + std::to_string(*options.vcfMargin) : std::string()))
+                   (options.vcfMargin ? " | vcf-margin " + std::to_string(*options.vcfMargin) : std::string()) +
+                   (options.reaction ? " | reaction " + std::to_string(*options.reaction) : std::string()) +
+                   (options.timing ? std::string(" | timing ") + timingName(*options.timing) : std::string()))
                       .c_str());
     text += buffer;
     std::snprintf(buffer, sizeof buffer, "A 方：勝 %d 負 %d 和 %d  勝率 %s（95%% 信賴區間 %s–%s，和局算半場）\n", r.wins,

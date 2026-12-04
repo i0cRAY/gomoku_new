@@ -48,13 +48,15 @@ TEST(ArenaArgsTest, Spec11_Defaults) {
     EXPECT_EQ(options->b, ArenaEngine::Baseline);
     EXPECT_FALSE(options->reserve.has_value());
     EXPECT_FALSE(options->vcfMargin.has_value());
+    EXPECT_FALSE(options->reaction.has_value());
+    EXPECT_FALSE(options->timing.has_value());
 }
 
 TEST(ArenaArgsTest, Spec11_ParsesAllOptions) {
     std::string error;
     const auto options = parseArenaArgs(
         {"--games", "12", "--mode", "score", "--seed", "7", "--skill", "destroy", "--a", "baseline", "--b", "new",
-         "--reserve", "3", "--vcf-margin", "10"},
+         "--reserve", "3", "--vcf-margin", "10", "--reaction", "250", "--timing", "ready"},
         error);
     ASSERT_TRUE(options.has_value()) << error;
     EXPECT_EQ(options->games, 12);
@@ -65,6 +67,8 @@ TEST(ArenaArgsTest, Spec11_ParsesAllOptions) {
     EXPECT_EQ(options->b, ArenaEngine::New);
     EXPECT_EQ(options->reserve, std::optional<int>(3));
     EXPECT_EQ(options->vcfMargin, std::optional<int>(10));
+    EXPECT_EQ(options->reaction, std::optional<TimeMs>(250));
+    EXPECT_EQ(options->timing, std::optional<DecisionTiming>(DecisionTiming::Ready));
 }
 
 TEST(ArenaArgsTest, Spec11_ParsesFrozenT25) {
@@ -75,10 +79,18 @@ TEST(ArenaArgsTest, Spec11_ParsesFrozenT25) {
     EXPECT_EQ(options->b, ArenaEngine::T25);
 }
 
+TEST(ArenaArgsTest, Spec11_ParsesFrozenT26) {
+    std::string error;
+    const auto options = parseArenaArgs({"--a", "t26", "--b", "t26"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->a, ArenaEngine::T26);
+    EXPECT_EQ(options->b, ArenaEngine::T26);
+}
+
 TEST(ArenaArgsTest, Spec11_RejectsInvalidArguments) {
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
              {"--games", "0"}, {"--games", "abc"}, {"--games"}, {"--mode", "fast"}, {"--skill", "bomb"},
-             {"--a", "old"}, {"--b", "t26"}, {"--seed", "-1"}, {"--reserve", "x"}, {"--vcf-margin", "-2"}, {"--unknown"}}) {
+             {"--a", "old"}, {"--b", "t27"}, {"--seed", "-1"}, {"--reserve", "x"}, {"--vcf-margin", "-2"}, {"--reaction", "0"}, {"--timing", "fast"}, {"--unknown"}}) {
         std::string error;
         EXPECT_FALSE(parseArenaArgs(args, error).has_value()) << args[0];
         EXPECT_FALSE(error.empty());
@@ -221,3 +233,46 @@ TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT25) {
     EXPECT_EQ(x.a.decisions, y.a.decisions);
     EXPECT_EQ(x.wins, y.wins);
 }
+
+// ---- 凍結的 T26（T27） ----
+
+TEST(ArenaRunTest, Spec11_FrozenT26OnBothSides) {
+    ArenaOptions options = twoGames(ArenaSkill::None);
+    options.a = ArenaEngine::T26;
+    options.b = ArenaEngine::T26;
+    const ArenaResult result = runArena(options, MatchMode::TimeLimit);
+    EXPECT_EQ(result.games, 2);
+    EXPECT_EQ(result.unfinished, 0);
+    EXPECT_GT(result.a.decisions, 0);
+    EXPECT_GT(result.b.decisions, 0);
+    EXPECT_EQ(result.a.skillUses, 0);  // 無技能
+    EXPECT_EQ(result.b.skillUses, 0);
+    EXPECT_TRUE(result.a.rejections.empty());
+    EXPECT_TRUE(result.b.rejections.empty());
+}
+
+TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT26) {
+    ArenaOptions plain = twoGames(ArenaSkill::None);
+    plain.a = ArenaEngine::T26;
+    ArenaOptions tuned = plain;
+    tuned.reserve = 9;
+    tuned.vcfMargin = 10;
+    tuned.reaction = 250;
+    tuned.timing = DecisionTiming::Ready;
+    const ArenaResult x = runArena(plain, MatchMode::ScoreTarget);
+    const ArenaResult y = runArena(tuned, MatchMode::ScoreTarget);
+    EXPECT_EQ(x.a.score, y.a.score);
+    EXPECT_EQ(x.b.score, y.b.score);
+    EXPECT_EQ(x.a.decisions, y.a.decisions);
+    EXPECT_EQ(x.wins, y.wins);
+}
+
+TEST(ArenaRunTest, A2_TimingOptionsChangeNewEngine) {
+    ArenaOptions ready = twoGames(ArenaSkill::None);
+    ready.timing = DecisionTiming::Ready;
+    const ArenaResult changed = runArena(ready, MatchMode::ScoreTarget);
+    const ArenaResult normal = runArena(twoGames(ArenaSkill::None), MatchMode::ScoreTarget);
+    EXPECT_NE(changed.a.decisions, normal.a.decisions);
+    EXPECT_EQ(changed.unfinished, 0);
+}
+

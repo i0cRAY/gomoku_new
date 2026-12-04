@@ -55,6 +55,9 @@ private:
     bool skillReadyWithSpare(const PlayerView&, SkillId) const;  // 用完還留 1 格可以下子（A8b）
     bool keepsReserve(const PlayerView&) const;                   // A15
     bool canFollowOpenFour(const PlayerView&) const;              // A16
+    std::optional<Action> chooseAction(const PlayerView&);  // decide 通過反應時間後的決策本體
+    std::optional<TimeMs> placeableIn(const PlayerView&) const;   // A2：依 decisionTiming 提早下一次決策
+    TimeMs followUpDelay() const;                                 // A17、A18 的時間窗
     bool opponentCannotRespond() const;                           // A17、A18 共用的 A14a 條件
     // 下在該格後，某個方向剛好形成 pattern 的空格（排除 excluded，A5a）
     static std::vector<Pos> cellsForming(const Board&, PlayerId, Pattern, const std::vector<Pos>& excluded);
@@ -81,6 +84,7 @@ private:
 
     PlayerId self;
     TimeMs reactionTime;
+    DecisionTiming decisionTiming;  // spec A2
     TimeMs regenInterval;  // spec §4：A16 計算自己下一格能量何時回來
     TimeMs placeCooldown;  // spec §5
     double defenseWeight;
@@ -95,5 +99,6 @@ private:
     int vcfNodeLimit;
     int vcfDefenseMargin;       // spec A20
     OpponentModel opponentModel;  // spec A14
-    std::optional<TimeMs> lastDecision;
+    std::optional<TimeMs> nextDecision;  // A2：下一次決策的時間
+    bool wantedToPlace = false;          // 這次決策選了下子但不能下
 };
