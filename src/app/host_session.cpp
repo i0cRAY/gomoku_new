@@ -65,7 +65,9 @@ void HostSession::sendSnapshot() {
 
 void HostSession::onMessage(const Message& message) {
     if (const auto* m = std::get_if<SelectSkillMessage>(&message)) {
-        selectSkill(kRemoteColor, m->skill);
+        if (isOpenSkill(m->skill)) {
+            selectSkill(kRemoteColor, m->skill);  // S1b：未開放的技能（炸彈）忽略，不回覆
+        }
     } else if (std::holds_alternative<ConfirmSkillMessage>(message)) {
         confirmSkill(kRemoteColor);
     } else if (const auto* m = std::get_if<RequestMessage>(&message)) {

@@ -64,7 +64,7 @@ std::string matchModeLabel(MatchMode mode) {
 }
 
 std::vector<SkillId> skillOptions() {
-    return {SkillId::Dominate, SkillId::Destroy};  // S1b：炸彈暫停使用
+    return {kOpenSkills.begin(), kOpenSkills.end()};  // S1b：炸彈暫停使用
 }
 
 std::string skillDescription(SkillId skill, const SkillConfig& config) {

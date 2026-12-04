@@ -101,6 +101,25 @@ TEST_F(HostSessionTest, G1a_RemoteSkillSelectionReachesController) {
     EXPECT_EQ(lastSnapshot()->self.skill, SkillId::Destroy);
 }
 
+// S1b：加入方選未開放的技能（炸彈）時主機忽略，維持原本的選擇
+TEST_F(HostSessionTest, S1b_HostIgnoresRemoteSelectionOfClosedSkill) {
+    joiner.send(SelectSkillMessage{SkillId::Destroy});
+    ASSERT_TRUE(waitUntil([&] { return lastSnapshot() && lastSnapshot()->self.skill == SkillId::Destroy; }));
+    joiner.send(SelectSkillMessage{SkillId::Bomb});
+    joiner.send(ConfirmSkillMessage{});  // 訊息依序處理：確定到了，炸彈的選擇一定已經處理過
+    ASSERT_TRUE(waitUntil([&] { return opponentReadyCount == 1; }));
+    EXPECT_EQ(session->viewFor(PlayerId::White).self.skill, SkillId::Destroy);
+}
+
+// S1b：只選過未開放的技能時等於沒選，不能確定（G1a）
+TEST_F(HostSessionTest, S1b_ClosedSkillDoesNotCountAsSelection) {
+    joiner.send(SelectSkillMessage{SkillId::Bomb});
+    joiner.send(ConfirmSkillMessage{});
+    joiner.send(SelectSkillMessage{SkillId::Dominate});
+    ASSERT_TRUE(waitUntil([&] { return lastSnapshot() && lastSnapshot()->self.skill == SkillId::Dominate; }));
+    EXPECT_EQ(opponentReadyCount, 0);
+}
+
 TEST_F(HostSessionTest, N2_RemoteRequestGoesThroughController) {
     startMatch();
     joiner.send(RequestMessage{7, PlaceAction{PlayerId::White, {3, 4}}});

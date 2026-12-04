@@ -154,9 +154,8 @@ AIEngine::AIEngine(PlayerId self, const MatchConfig& match, std::uint32_t seed)
       opponentModel(self, match) {}
 
 SkillId AIEngine::chooseSkill() {
-    constexpr SkillId kSkills[] = {SkillId::Dominate, SkillId::Destroy};  // A2a；炸彈暫停使用（S1b）
-    std::uniform_int_distribution<std::size_t> pick(0, std::size(kSkills) - 1);
-    return kSkills[pick(rng)];
+    std::uniform_int_distribution<std::size_t> pick(0, kOpenSkills.size() - 1);  // A2a：只從開放的技能選（S1b）
+    return kOpenSkills[pick(rng)];
 }
 
 void AIEngine::newGame() {

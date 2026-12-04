@@ -339,6 +339,49 @@ TEST_F(GameControllerWinTest, W4_W9_FullBoardEndsGameByScore) {
     EXPECT_EQ(game->viewFor(PlayerId::Black).boardScores, (std::array<int, 2>{0, 0}));
 }
 
+// W4：摧毀把最後的空格變成已摧毀的格子時，棋盤同樣沒有空格，對局立即結束、不進延長賽
+TEST(GameControllerDestroyTest, W4_DestroyFillingLastEmptyCellsEndsGame) {
+    MatchConfig match;
+    match.timeLimit = 3600000;  // 不讓時限先到
+    match.regenInterval = 500;  // 每秒各下一子也不缺能量
+    auto game = startedWithSkills(match, SkillId::Destroy, SkillId::Dominate);
+    std::vector<GameStatus> overs;
+    QObject::connect(game.get(), &GameController::gameOver,
+                     [&](GameStatus s, std::array<int, 2>, std::optional<std::array<int, 2>>) { overs.push_back(s); });
+
+    // 左上 5×5 以外依 ((x / 2) + y) % 2 塗滿：任何方向最多連 2 子，沒有人得分
+    std::vector<Pos> blackCells;
+    std::vector<Pos> whiteCells;
+    for (int y = 0; y < Board::kSize; ++y) {
+        for (int x = 0; x < Board::kSize; ++x) {
+            if (x <= 4 && y <= 4) {
+                continue;
+            }
+            (((x / 2) + y) % 2 == 0 ? blackCells : whiteCells).push_back({x, y});
+        }
+    }
+    const std::size_t rounds = std::max(blackCells.size(), whiteCells.size());
+    TimeMs now = 0;
+    for (std::size_t i = 0; i < rounds; ++i) {
+        now = static_cast<TimeMs>(i) * 1000;
+        if (i < blackCells.size()) {
+            ASSERT_TRUE(game->submit(PlaceAction{PlayerId::Black, blackCells[i]}, now).accepted) << i;
+        }
+        if (i < whiteCells.size()) {
+            ASSERT_TRUE(game->submit(PlaceAction{PlayerId::White, whiteCells[i]}, now).accepted) << i;
+        }
+    }
+    ASSERT_EQ(game->viewFor(PlayerId::Black).status, GameStatus::Running);
+
+    ASSERT_TRUE(game->submit(SkillAction{PlayerId::Black, SkillId::Destroy, Pos{2, 2}}, now + 1000).accepted);
+
+    const PlayerView view = game->viewFor(PlayerId::Black);
+    EXPECT_EQ(view.status, GameStatus::Draw);  // 0 : 0 同分，盤面分也相同（W11）
+    EXPECT_FALSE(view.overtime);
+    EXPECT_EQ(view.boardScores, (std::array<int, 2>{0, 0}));
+    EXPECT_EQ(overs, std::vector<GameStatus>{GameStatus::Draw});
+}
+
 // W4、W10：延長賽中棋盤下滿也直接結束，依盤面分判定
 TEST_F(GameControllerWinTest, W4_W10_FullBoardDuringOvertimeEndsGame) {
     MatchConfig match = config;

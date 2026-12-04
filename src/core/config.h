@@ -1,10 +1,19 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 
 #include "core/types.h"
 
 // 所有數值集中在這裡（design §3.1）
+
+// spec S1、S1b：開放選擇的技能，依顯示順序。技能選擇畫面、AI（A2a）與區網主機共用；炸彈暫停使用
+inline constexpr std::array<SkillId, 2> kOpenSkills{SkillId::Dominate, SkillId::Destroy};
+
+inline bool isOpenSkill(SkillId skill) {
+    return std::find(kOpenSkills.begin(), kOpenSkills.end(), skill) != kOpenSkills.end();
+}
 
 struct SkillConfig {
     int bombCost = 1;             // spec S2：各技能的能量消耗，沒有冷卻（目前三項都是 1）⚠️待確認

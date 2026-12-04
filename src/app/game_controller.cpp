@@ -277,7 +277,11 @@ ActionResult GameController::submitSkill(const SkillAction& action, TimeMs now) 
     energy.consume(s, skills.costOf(action.skill));  // S2
     skills.apply(action, s, board, zones, now);  // W3：炸彈、摧毀不觸發計分
     skillRevealed[indexOf(action.player)] = true;  // S1：對手從此看得到這項技能
-    emit stateChanged();
+    if (board.isFull()) {
+        finishByScore();  // W4：摧毀把最後的空格變成已摧毀時同樣結束
+    } else {
+        emit stateChanged();
+    }
     return ActionResult{true, std::nullopt};
 }
 
