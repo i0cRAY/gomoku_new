@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Code Review：改前／改後對照</title>
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e0da;
+    --del-bg: #fdecec; --del-bar: #d94848; --add-bg: #e8f6ec; --add-bar: #2f9a52;
+    --kw: #8a3ffc; --ty: #0b6bcb; --str: #b5530a; --com: #8a8a8f; --num: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: "Noto Sans TC", "Noto Sans CJK TC", system-ui, sans-serif; }
+  .toolbar { position: sticky; top: 0; z-index: 2; background: var(--ink); color: #fff;
+             padding: 10px 24px; font-size: 14px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .toolbar a { color: #fff; opacity: .8; text-decoration: none; }
+  .toolbar a:hover { opacity: 1; text-decoration: underline; }
+  .toolbar label { margin-left: auto; opacity: .9; }
+  main { padding: 32px 0 64px; display: flex; flex-direction: column; align-items: center; gap: 48px; }
+  /* 每張卡片固定 1280 寬，方便直接截圖貼進 16:9 投影片 */
+  .card { width: 1280px; background: var(--card); border-radius: 14px; padding: 28px 32px 26px;
+          box-shadow: 0 1px 3px rgba(0,0,0,.06), 0 8px 24px rgba(0,0,0,.05); }
+  .head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px; }
+  .tag { font-size: 13px; font-weight: 700; letter-spacing: .04em; color: #fff; background: var(--ink);
+         padding: 3px 9px; border-radius: 6px; }
+  h2 { margin: 0; font-size: 26px; font-weight: 700; }
+  .meta { margin-left: auto; font-family: "JetBrains Mono", monospace; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .problem { margin: 6px 0 18px; font-size: 16px; color: #3a3a3f; line-height: 1.55; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .cols.stack { grid-template-columns: 1fr; }
+  .pane { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .pane-head { display: flex; align-items: center; gap: 10px; padding: 8px 14px; font-size: 14px;
+               border-bottom: 1px solid var(--line); background: #faf9f7; }
+  .badge { font-weight: 700; font-size: 13px; padding: 2px 8px; border-radius: 5px; color: #fff; }
+  .before .badge { background: var(--del-bar); }
+  .after .badge { background: var(--add-bar); }
+  .file { font-family: "JetBrains Mono", monospace; color: var(--muted); font-size: 13px; }
+  pre { margin: 0; padding: 10px 0; font-family: "JetBrains Mono", "Noto Sans Mono CJK TC", monospace;
+        font-size: 14px; line-height: 1.6; overflow: hidden; }
+  .ln { display: block; padding: 0 14px 0 12px; border-left: 4px solid transparent; white-space: pre-wrap; }
+  .ln.del { background: var(--del-bg); border-left-color: var(--del-bar); }
+  .ln.add { background: var(--add-bg); border-left-color: var(--add-bar); }
+  .ln.gap { color: var(--com); }
+  .kw { color: var(--kw); } .ty { color: var(--ty); } .str { color: var(--str); }
+  .com { color: var(--com); font-style: italic; } .num { color: var(--num); }
+  .note { margin-top: 16px; font-size: 15px; color: #3a3a3f; line-height: 1.55;
+          padding: 10px 14px; background: #f7f5f1; border-radius: 8px; }
+  .note b { color: var(--ink); }
+  .labels { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 0; }
+  .chip { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid; }
+  .chip.bug { color: #b42318; background: #fef3f2; border-color: #fda29b; }
+  .chip.smell { color: #b54708; background: #fffaeb; border-color: #fec84b; }
+  .chip.principle { color: #175cd3; background: #eff8ff; border-color: #84caff; }
+  .legend { display: flex; gap: 8px; align-items: center; }
+  body.plain .note, body.plain .problem { display: none; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <strong>改前／改後對照</strong>
+  <span id="nav"></span>
+  <span class="legend"><span class="chip bug">Bug</span><span class="chip smell">Code smell</span><span class="chip principle">設計原則</span></span>
+  <label><input type="checkbox" id="plain"> 只顯示程式碼（隱藏說明文字）</label>
+</div>
+<main id="cards"></main>
+
+<script>
+// 每一行開頭："- " 只在改前、"+ " 只在改後、"  " 兩邊都有、"…" 省略
+const cards = [
+  {
+    id: "case1", labels: [["bug","正確性 bug：規則不公平"],["smell","Hidden Temporal Coupling（隱含順序依賴）"]], tag: "案例 1", title: "AI 對 AI：黑方永遠先決策",
+    meta: "27ad367 · A1、P5 · design §4.8",
+    problem: "每次 tick 固定先跑黑方的 AI。雙方都想下同一格時黑方一定先搶到，AI 對打的勝率因此偏向黑方。",
+    file: "src/app/game_controller.cpp",
+    code: `
++ // 兩方都是 AI 時每次輪流先決策，否則先決策的一方永遠先搶到雙方都想下的格子（design §4.8）
+  void GameController::runAIs(TimeMs now) {
+-     for (PlayerId p : {PlayerId::Black, PlayerId::White}) {
++     if (status != GameStatus::Running) {
++         return;
++     }
++     const PlayerId first = firstAI;
++     firstAI = opponent(firstAI);
++     for (PlayerId p : {first, opponent(first)}) {
+          auto& ai = ais[indexOf(p)];
+          if (!ai || status != GameStatus::Running) {
+              continue;
+          }`,
+    note: "<b>怎麼發現的：</b>程式能跑、測試全過，單看 diff 也看不出問題，是看 AI 對戰結果才發現的。<b>修法：</b>用 <code>firstAI</code> 讓雙方輪流先決策，並補上測試 <code>P5_TwoAIsAlternateFirstMoveEachTick</code>。"
+  },
+  {
+    id: "case2", labels: [["bug","正確性 bug：未定義行為"],["smell","Dangling Pointer（生命週期錯誤）"]], tag: "案例 2", title: "測試輔助函式回傳懸空指標",
+    meta: "90eb138 · tests/core",
+    problem: "skillOf() 回傳指向參數內部的指標，但呼叫端傳入的常是 decide() 回傳的暫時物件。這行結束後物件就被釋放，指標變成懸空。",
+    file: "tests/core/ai_decision_test.cpp",
+    code: `
+- const SkillAction* skillOf(const std::optional<Action>& action) {
+-     return action ? std::get_if<SkillAction>(&*action) : nullptr;
++ // 回傳複本：decide() 的結果常是暫時物件，不能回傳指向它內部的指標
++ std::optional<SkillAction> skillOf(const std::optional<Action>& action) {
++     if (const SkillAction* skill = action ? std::get_if<SkillAction>(&*action) : nullptr) {
++         return *skill;
++     }
++     return std::nullopt;
+  }
+…
+- const SkillAction* bomb = skillOf(ai.decide(viewOf(spec)));
+- ASSERT_NE(bomb, nullptr);
++ const auto bomb = skillOf(ai.decide(viewOf(spec)));
++ ASSERT_TRUE(bomb.has_value());`,
+    note: "<b>怎麼發現的：</b>一般建置測試會過，開 AddressSanitizer 的 CI 才報 heap-use-after-free。AI 產生的測試程式碼一樣要 review。"
+  },
+  {
+    id: "case3", labels: [["smell","Long Parameter List"],["principle","違反 DRY／Single Source of Truth"]], tag: "案例 3", title: "AIEngine 建構子 7 個參數、自己重算下子間隔",
+    meta: "c761e3e · A3、E5、P4",
+    problem: "建構子有 7 個參數，其中 3 個有預設值，呼叫端容易漏傳。AI 還自己存一份 placeCooldown 並重算間隔，規則等於在兩個地方各寫一次。",
+    file: "src/core/ai_engine.h / ai_engine.cpp",
+    code: `
+- AIEngine(PlayerId self, TimeMs reactionTime, double defenseWeight, std::uint32_t seed,
+-          PatternScores scores = {}, TimeMs placeCooldown = MatchConfig{}.placeCooldown,
+-          int skillEnergyCost = SkillConfig{}.energyCost);
+- static AIEngine fromConfig(PlayerId self, const MatchConfig&, std::uint32_t seed);
++ // 反應時間（A2）、w 與評分表取自 AIConfig；技能耗能取自 SkillConfig
++ AIEngine(PlayerId self, const AIConfig&, const SkillConfig&, std::uint32_t seed);
+…
+  bool AIEngine::canPlace(const PlayerView& view) const {
+-     return view.self.energy >= 1 &&
+-            (!view.self.lastPlaceTime || view.now - *view.self.lastPlaceTime >= placeCooldown);
++     return view.self.energy >= 1 && view.placeCooldownRemaining <= 0;
+  }`,
+    note: "<b>修法：</b>參數收成 <code>AIConfig</code>／<code>SkillConfig</code>。下子間隔改由 <code>GameController::viewFor</code> 算好後放進 <code>PlayerView::placeCooldownRemaining</code>，規則只剩一份，AI 也仍然只看得到自己的資訊（E5）。"
+  },
+  {
+    id: "case4", labels: [["bug","正確性 bug：違反 W4"],["principle","重複的不變式檢查（DRY）"]], tag: "案例 4", title: "摧毀填滿最後的空格，對局不會結束",
+    meta: "070c6af · W4",
+    problem: "W4 規定棋盤沒有空格就結束對局。下子的路徑有檢查，技能的路徑沒有：摧毀把最後幾個空格變成已摧毀格之後，達分模式會永遠卡住。",
+    file: "src/app/game_controller.cpp — submitSkill()",
+    code: `
+      energy.consume(s, skills.costOf(action.skill));  // S2
+      skills.apply(action, s, board, zones, now);  // W3：炸彈、摧毀不觸發計分
+      skillRevealed[indexOf(action.player)] = true;  // S1：對手從此看得到這項技能
+-     emit stateChanged();
++     if (board.isFull()) {
++         finishByScore();  // W4：摧毀把最後的空格變成已摧毀時同樣結束
++     } else {
++         emit stateChanged();
++     }
+      return ActionResult{true, std::nullopt};`,
+    note: "<b>怎麼發現的：</b>逐條對照 spec 時發現 <code>submitPlace</code> 有 W4 檢查、<code>submitSkill</code> 沒有。先寫測試 <code>W4_DestroyFillingLastEmptyCellsEndsGame</code>，確認它失敗後再修。"
+  },
+  {
+    id: "case5", labels: [["smell","Shotgun Surgery"],["principle","違反 DRY"],["principle","信任邊界未驗證輸入"]], tag: "案例 5", title: "開放技能清單各寫一份，主機照收炸彈",
+    meta: "070c6af · S1b、N2",
+    problem: "「哪些技能開放」在選單和 AI 各寫一份，區網主機則完全不檢查，所以加入方送出炸彈（暫停中的技能）也會被接受。",
+    file: "src/core/config.h · host_session.cpp · ai_engine.cpp · menu_model.cpp",
+    code: `
++ // core/config.h — spec S1、S1b：選單、AI（A2a）與區網主機共用
++ inline constexpr std::array<SkillId, 2> kOpenSkills{SkillId::Dominate, SkillId::Destroy};
++ inline bool isOpenSkill(SkillId skill) { … }
+…
+  // host_session.cpp
+  if (const auto* m = std::get_if<SelectSkillMessage>(&message)) {
+-     selectSkill(kRemoteColor, m->skill);
++     if (isOpenSkill(m->skill)) {
++         selectSkill(kRemoteColor, m->skill);  // S1b：未開放的技能（炸彈）忽略，不回覆
++     }
+…
+  // ai_engine.cpp
+- constexpr SkillId kSkills[] = {SkillId::Dominate, SkillId::Destroy};  // 炸彈暫停使用（S1b）
+- std::uniform_int_distribution<std::size_t> pick(0, std::size(kSkills) - 1);
+- return kSkills[pick(rng)];
++ std::uniform_int_distribution<std::size_t> pick(0, kOpenSkills.size() - 1);
++ return kOpenSkills[pick(rng)];
+…
+  // menu_model.cpp
+- return {SkillId::Dominate, SkillId::Destroy};  // S1b：炸彈暫停使用
++ return {kOpenSkills.begin(), kOpenSkills.end()};`,
+    note: "<b>修法：</b>清單集中成一份，主機也用同一份來驗證。spec S1b 補上「主機忽略、不回覆」這條，並依專案規則先經使用者同意再改。"
+  },
+];
+
+const KW = /\b(if|else|for|return|const|auto|static|constexpr|inline|bool|void|int|double|true|false|nullptr|continue)\b/g;
+const TY = /\b(std::\w+|PlayerId|GameStatus|TimeMs|SkillAction|Action|SkillId|AIEngine|AIConfig|SkillConfig|MatchConfig|PatternScores|PlayerView|ActionResult|GameController|HostSession|SelectSkillMessage)\b/g;
+
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+
+function highlight(src) {
+  // 先切出註解，其餘部分再上色
+  const i = src.indexOf("//");
+  const code = i >= 0 ? src.slice(0, i) : src;
+  const com = i >= 0 ? src.slice(i) : "";
+  let html = esc(code)
+    .replace(/(&quot;|")([^"]*)"/g, '<span class="str">"$2"</span>')
+    .replace(TY, '<span class="ty">$1</span>')
+    .replace(KW, '<span class="kw">$1</span>')
+    .replace(/\b(\d+)\b/g, '<span class="num">$1</span>');
+  if (com) html += '<span class="com">' + esc(com) + "</span>";
+  return html;
+}
+
+function renderPane(lines, side) {
+  const out = [];
+  for (const raw of lines) {
+    if (raw.trim() === "…") { if (out.length) out.push('<span class="ln gap">  …</span>'); continue; }
+    const mark = raw.slice(0, 2), text = raw.slice(2);
+    if (mark === "- " && side === "after") continue;
+    if (mark === "+ " && side === "before") continue;
+    const cls = mark === "- " ? "del" : mark === "+ " ? "add" : "";
+    out.push(`<span class="ln ${cls}">${highlight(text) || " "}</span>`);
+  }
+  return out.join("");
+}
+
+const root = document.getElementById("cards");
+const nav = document.getElementById("nav");
+for (const c of cards) {
+  const lines = c.code.replace(/^\n/, "").split("\n");
+  // 移除共同縮排，讓兩欄都靠左
+  const indents = lines.filter(l => l.trim() && l.trim() !== "…").map(l => l.slice(2).match(/^ */)[0].length);
+  const cut = Math.min(...indents);
+  const trimmed = lines.map(l => l.trim() === "…" ? "…" : l.slice(0, 2) + l.slice(2 + cut));
+  const longest = Math.max(...trimmed.map(l => l.length));
+  const stack = longest > 78;  // 太長就改成上下排，避免換行
+  root.insertAdjacentHTML("beforeend", `
+    <section class="card" id="${c.id}">
+      <div class="head"><span class="tag">${c.tag}</span><h2>${c.title}</h2><span class="meta">${c.meta}</span></div>
+      <div class="labels">${c.labels.map(([k,t]) => `<span class="chip ${k}">${t}</span>`).join("")}</div>
+      <p class="problem">${c.problem}</p>
+      <div class="cols ${stack ? "stack" : ""}">
+        <div class="pane before"><div class="pane-head"><span class="badge">改前</span><span class="file">${c.file}</span></div><pre>${renderPane(trimmed, "before")}</pre></div>
+        <div class="pane after"><div class="pane-head"><span class="badge">改後</span><span class="file">${c.file}</span></div><pre>${renderPane(trimmed, "after")}</pre></div>
+      </div>
+      <div class="note">${c.note}</div>
+    </section>`);
+  nav.insertAdjacentHTML("beforeend", `<a href="#${c.id}">${c.tag}</a> `);
+}
+document.getElementById("plain").addEventListener("change", e => document.body.classList.toggle("plain", e.target.checked));
+</script>
+</body>
+</html>

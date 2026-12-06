@@ -77,6 +77,51 @@ flowchart TD
 
 這樣分層的好處：`src/core` 是純 C++，時間和亂數都從外部傳入，所以測試完全可以重現，也不需要開視窗。
 
+QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net` 沒有連結 `Qt6::Widgets`，include 了也編譯不過。
+
+### 2.2 Clean Architecture 對照與已知違規
+
+同心圓由內到外，依賴只能由外往內：
+
+|圈|類別|目錄|
+|---|---|---|
+|Entities|Board、RuleChecker、EnergyManager、SkillSystem、ZoneMap、AIEngine、PlayerState、PlayerView、設定|`src/core`|
+|Use Cases|GameController|`src/app`|
+|Interface Adapters|LocalSession、HostSession、RemoteSession、protocol、HudModel、MenuModel、BoardInput、BoardGeometry|`src/app`、`src/net`、`src/ui`|
+|Frameworks & Drivers|Qt 畫面元件、NetworkManager、GameClock|`src/ui`、`src/net`、`src/app`|
+
+§2.1 只禁止 `src/app` 依賴 QtWidgets。依 Clean Architecture，`src/app`（Use Cases 與 Adapters）也不該直接依賴 Qt 和具體的網路實作，這一條是目標，現有的違規列在白名單裡，由 Phase 8 逐項移除。
+
+**架構守門測試**（`tests/arch/`，在 ctest 裡跑）逐檔掃描 `src/` 的 `#include` 與程式碼：
+
+|編號|規則|
+|---|---|
+|AR1|`src/core` 不得 include Qt（`<Q…>`）、`app/`、`net/`、`ui/`|
+|AR2|`src/core` 不得使用 `std::random_device`、`system_clock`、`steady_clock`、`high_resolution_clock`（註解與字串不算）|
+|AR3|`src/net` 不得 include `app/`、`ui/`|
+|AR4|`src/app` 不得 include `ui/`|
+|AR5|`src/app` 不得 include Qt（`<Q…>`）或 `net/`（Clean Architecture 目標）|
+|AR6|違規必須和白名單 `tests/arch/architecture_allowlist.txt` 完全一致：白名單以外的違規失敗；白名單裡已經不存在的違規也失敗，要把那一行刪掉|
+
+白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
+
+目前的違規（2026-12，共 9 項，另有 1 項接受）：
+
+|檔案|include|原因|預計|
+|---|---|---|---|
+|`app/host_session.h`、`app/remote_session.h`|`net/network_manager.h`|Session 直接持有具體的 NetworkManager（違反 DIP）|R2 Transport 介面|
+|`app/host_session.h`、`app/remote_session.h`|`QTimer`、`QElapsedTimer`|Session 自己開計時器|R3 Ticker 注入|
+|`app/game_clock.h`|`QObject`、`QTimer`、`QElapsedTimer`|GameClock 是 Frameworks 圈的元件，放在 `src/app`|R3|
+|`app/game_controller.h`|`QObject`|Use Case 用 Qt signal 通知事件|R5 GameEvents 介面|
+|`app/game_session.h`|`QObject`|UI 用 Qt signal 接收 Session 的通知|接受|
+
+不靠 include 檢查、另外追蹤的缺口：
+
+- 組裝程式碼（建立 Session、NetworkManager、產生 AI seed）放在 `MainWindow`（R4 SessionFactory）。
+- `PlayerView` 直接帶 `Board`、`PlayerState` 穿過邊界（R6 邊界 DTO，會改封包格式，要先改 spec）。
+
+接受的取捨：`GameSession` 是 `QObject`（UI 用 signal 接收通知最自然）；`protocol` 用 `QJson`（`src/net` 本來就屬於外圈）。
+
 ---
 
 ## 3. 核心型別（`src/core/types.h`）
@@ -643,7 +688,8 @@ gomoku-rt/
 ├─ tests/
 │  ├─ core/        # 只連結 gomoku_core
 │  ├─ net/
-│  └─ app/
+│  ├─ app/
+│  └─ arch/        # 架構守門測試與白名單（§2.2）
 ├─ tools/
 │  └─ ai_arena/    # AI 對戰跑分工具與凍結的基準 AI（不屬於遊戲本體）
 └─ .github/workflows/ci.yml
@@ -659,6 +705,7 @@ gomoku-rt/
 |app|GoogleTest + QtCore（`QCoreApplication`，不開視窗）。不用 GameClock，手動指定時間呼叫 `submit` / `tick`|
 |net|protocol 編解碼用單元測試；連線行為用 localhost 的整合測試|
 |ui|手動測試，清單在 `tasks.md`|
+|架構|`tests/arch` 掃描 `src/` 的 include，對照白名單（§2.2 AR1–AR6）|
 |AI|棋型與評分用單元測試（用小盤面字串建立棋盤，`#` 表示已摧毀的格子）；外加 AI 對 AI 的煙霧測試（限時、達分各 50 場）。AI 強化（Phase 7）另外用 `ai_arena` 對基準 AI 跑分（spec §11），不放進 ctest；ctest 只跑 4 場確認工具能正常結束|
 
 測試名稱要包含規則編號，例如 `TEST(EnergyTest, E3_CatchUpAfterLongGap)`。

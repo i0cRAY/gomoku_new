@@ -171,4 +171,13 @@ if(BUILD_TESTING)
     target_link_libraries(tools_tests PRIVATE ai_arena_lib GTest::gtest)
     gtest_discover_tests(tools_tests)
     add_test(NAME AiArena.Spec11_RunsFourGames COMMAND ai_arena --games 4)
+
+    # 架構守門測試（design §2.2 AR1–AR6）：掃描 src/ 的 include，對照白名單
+    add_executable(arch_tests
+        tests/arch/include_rules.cpp
+        tests/arch/architecture_test.cpp
+    )
+    target_compile_definitions(arch_tests PRIVATE GOMOKU_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(arch_tests PRIVATE GTest::gtest_main)
+    gtest_discover_tests(arch_tests)
 endif()

@@ -1,0 +1,23 @@
+# 架構守門測試的白名單（design §2.2 AR6）
+#
+# 每行：檔案  被 include 的標頭  預計由哪一項修掉（R2–R5）或「接受」
+# 修好一項就刪掉那一行；不要為了讓測試通過而新增違規。
+# 違規數 = 不是「接受」的行數，只能減少。
+
+# R2 Transport 介面：Session 直接持有具體的 NetworkManager（違反 DIP）
+src/app/host_session.h      net/network_manager.h   R2
+src/app/remote_session.h    net/network_manager.h   R2
+
+# R3 時間來源注入：Session 自己開計時器；GameClock 屬於 Frameworks 圈
+src/app/host_session.h      QTimer                  R3
+src/app/remote_session.h    QTimer                  R3
+src/app/remote_session.h    QElapsedTimer           R3
+src/app/game_clock.h        QObject                 R3
+src/app/game_clock.h        QTimer                  R3
+src/app/game_clock.h        QElapsedTimer           R3
+
+# R5 GameController 輸出埠：Use Case 用 Qt signal 通知事件
+src/app/game_controller.h   QObject                 R5
+
+# 接受的取捨：UI 用 Qt signal 接收 Session 的通知
+src/app/game_session.h      QObject                 接受

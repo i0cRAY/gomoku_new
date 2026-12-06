@@ -320,6 +320,42 @@
     - 測試：
         - W4：摧毀把最後的空格變成已摧毀時，對局立即結束、不進延長賽，同分時依 W11 判定
         - S1b：主機忽略加入方選炸彈，加入方的技能維持原本的選擇；選開放的技能照常生效
+
+---
+
+## Phase 8　架構優化（先於 T27 做）
+
+> 依 design §2.2 逐項移除 Clean Architecture 的違規。每項做完：白名單刪掉修好的行、更新 design §2.2 的違規表、打 git tag `arch-rN`（開始前的狀態打 `arch-r0`），留下改前／改後當報告素材。不改變任何遊戲行為，原有測試全部要繼續通過。
+
+- [x] **R1 架構守門測試**　規格：design §2.2 AR1–AR6
+    - 新增 `tests/arch/`：掃描 `src/core`、`src/net`、`src/app`、`src/ui` 每個檔案的 `#include` 與程式碼，依 AR1–AR5 找出違規
+    - 白名單 `tests/arch/architecture_allowlist.txt`：列出目前的 9 項違規與 1 項接受，標註預計由 R2–R5 哪一項修掉
+    - 測試：
+        - AR1–AR5 各自用假的檔案內容測：違規抓得到、合法的 include 不誤報；AR2 忽略註解與字串
+        - AR6：白名單內的違規通過；白名單外的新違規失敗；白名單裡已不存在的違規失敗
+        - 真實的 `src/` 和白名單完全一致
+    - 驗收：在 `src/app/game_controller.cpp` 暫時加一行 `#include <QTimer>`，ctest 要失敗，訊息指出檔案與規則
+- [ ] **R2 Transport 介面**　規格：design §2.2、N1–N9
+    - `src/app/transport.h`：純 C++ 抽象類（送訊息、收訊息與斷線用 callback）；`NetworkManager` 實作它
+    - HostSession、RemoteSession 改收 `std::unique_ptr<Transport>`，不再 include `net/network_manager.h`
+    - Session 測試改用 `FakeTransport`，不開 socket；`NetworkManager` 的測試用方法（`simulateConnectionLoss`、`stopHeartbeat`）視情況移除
+    - 白名單刪掉 2 行；記錄 `app_tests` 改前改後的執行時間
+- [ ] **R3 時間來源注入**　規格：design §2.2、§4.7
+    - 純 C++ 的 `Ticker`／時鐘介面（現在時間、定時回呼）；`GameClock` 改成它的 Qt 實作，移出 `src/app`
+    - LocalSession、HostSession、RemoteSession 的 `GameClock`、`snapshotTimer`、`refreshTimer` 都改用注入的介面；測試用手動推進的假時鐘
+    - 白名單刪掉 6 行
+- [ ] **R4 組裝層抽出**　規格：design §2.2
+    - `SessionFactory` 負責建立 Local／Host／Remote Session，注入 Transport、時鐘與 AI seed；`MainWindow` 只管畫面
+- [ ] **R5 GameController 輸出埠**　規格：design §2.2、§4.6
+    - 純 C++ 的 `GameEvents` 介面取代 GameController 的 signals，由 LocalSession 轉成 Qt signal；`game_controller.h` 不再 include Qt
+    - 白名單刪掉 1 行，只剩「接受」
+- [ ] **R6 邊界 DTO**（細節到時候提案）　規格：design §2.2、N5
+    - `PlayerView` 改帶邊界專用的資料結構，不直接帶 `Board`、`PlayerState`；會改封包格式，要先提案修改 spec 的網路協定版本號
+
+---
+
+## Phase 7（續）　AI 強化
+
 - [ ] **T27 決策時機：連續下子的間隔**　規格：A2、A16–A18、§11
     - 問題：A2「不行動也算一次決策」。下子後 350 ms 那次決策因下子間隔未過而不行動，要到 700 ms 才能再下，連續下子的間隔是 700 ms 而不是 500 ms；能量不足時也一樣，要等到下一個 350 ms 的決策點
     - 先把 T26 的 AIEngine、OpponentModel、threat_search 凍結到 `tools/ai_arena/t26/`（比照 T26a），`--a`、`--b` 新增 `t26`
