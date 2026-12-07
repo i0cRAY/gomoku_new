@@ -255,7 +255,9 @@ void MainWindow::startHost() {
         blackHud->setTitle(QStringLiteral("你（黑方）"));
         blackHud->show();
         whiteHud->hide();  // E5：看不到對手的資訊
-        startSession({HostSession::kHostColor}, std::make_unique<HostSession>(config, std::move(ready)), true);
+        const TimeMs snapshotInterval = ready->netConfig().snapshotInterval;  // N4
+        startSession({HostSession::kHostColor},
+                     std::make_unique<HostSession>(config, std::move(ready), snapshotInterval), true);
     });
     pendingNetwork = std::move(network);
     waitLabel->setText(QStringLiteral("等待對手加入…\n\n本機 IP：%1\n埠：%2").arg(localAddresses()).arg(kDefaultPort));

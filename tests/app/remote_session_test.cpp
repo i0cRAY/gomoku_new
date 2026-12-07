@@ -1,4 +1,11 @@
-#include "lan_fixture.h"
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "app/remote_session.h"
+#include "fake_transport.h"
 
 // ---- RemoteSession::extrapolate（design §4.9：兩次快照之間依本機時間往前推）----
 
@@ -79,84 +86,200 @@ TEST(RemoteExtrapolateTest, N3_FinishedViewIsUnchanged) {
     EXPECT_DOUBLE_EQ(later.nextEnergyRatio, v.nextEnergyRatio);
 }
 
-// ---- 加入方與主機的整合測試 ----
+// ---- RemoteSession 本身（加入方）：主機用 FakeTransport 代替，不開 socket（design §4.9） ----
 
-class RemoteSessionTest : public LanFixture {};
+namespace {
 
-TEST_F(RemoteSessionTest, N7_JoinerUsesHostSettings) {
-    const PlayerView view = joiner->viewFor(PlayerId::White);
-    EXPECT_EQ(view.me, PlayerId::White);
-    EXPECT_EQ(view.mode, MatchMode::ScoreTarget);
-    EXPECT_EQ(view.targetScore, 5);
+class RemoteSessionTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        config.mode = MatchMode::ScoreTarget;
+        config.targetScore = 5;
+        auto transport = std::make_unique<FakeTransport>();
+        host = transport.get();
+        session = std::make_unique<RemoteSession>(config, PlayerId::White, std::move(transport));
+        QObject::connect(session.get(), &GameSession::stateChanged, [this] { ++stateChangedCount; });
+        QObject::connect(session.get(), &GameSession::opponentReady, [this] { ++opponentReadyCount; });
+        QObject::connect(session.get(), &GameSession::opponentLeft, [this] { ++opponentLeftCount; });
+        QObject::connect(session.get(), &GameSession::connectionLost, [this] { ++connectionLostCount; });
+        QObject::connect(session.get(), &GameSession::rematchRequested, [this] { ++rematchRequestedCount; });
+        QObject::connect(session.get(), &GameSession::rematchDeclined, [this] { ++rematchDeclinedCount; });
+        QObject::connect(session.get(), &GameSession::linesCleared,
+                         [this](std::vector<ClearedLine> l) { cleared.push_back(l); });
+        QObject::connect(session.get(), &GameSession::actionRejected,
+                         [this](PlayerId p, RejectReason r, std::optional<Pos> pos) { rejections.push_back({p, r, pos}); });
+        QObject::connect(session.get(), &GameSession::gameOver,
+                         [this](GameStatus st, std::array<int, 2>, std::optional<std::array<int, 2>>) { gameOver.push_back(st); });
+    }
+
+    // 主機送來一張快照（主機那邊的 me 是什麼都不影響，加入方一律當成自己的顏色）
+    void snapshot(GameStatus status, std::optional<Pos> whiteStone = std::nullopt) {
+        PlayerView v;
+        v.me = PlayerId::White;
+        v.status = status;
+        v.mode = config.mode;
+        v.targetScore = config.targetScore;
+        if (whiteStone) {
+            v.board.set(*whiteStone, Cell::White);
+        }
+        host->receive(SnapshotMessage{v});
+    }
+
+    PlayerView view() const { return session->viewFor(PlayerId::White); }
+
+    struct Rejection {
+        PlayerId player;
+        RejectReason reason;
+        std::optional<Pos> pos;
+    };
+
+    MatchConfig config;
+    FakeTransport* host = nullptr;  // 由 session 擁有
+    std::unique_ptr<RemoteSession> session;
+    int stateChangedCount = 0;
+    int opponentReadyCount = 0;
+    int opponentLeftCount = 0;
+    int connectionLostCount = 0;
+    int rematchRequestedCount = 0;
+    int rematchDeclinedCount = 0;
+    std::vector<std::vector<ClearedLine>> cleared;
+    std::vector<Rejection> rejections;
+    std::vector<GameStatus> gameOver;
+};
+
+}  // namespace
+
+TEST_F(RemoteSessionTest, N7_JoinerUsesHostSettingsBeforeFirstSnapshot) {
+    EXPECT_EQ(view().me, PlayerId::White);
+    EXPECT_EQ(view().status, GameStatus::SkillSelect);
+    EXPECT_EQ(view().mode, MatchMode::ScoreTarget);
+    EXPECT_EQ(view().targetScore, 5);
 }
 
-TEST_F(RemoteSessionTest, U7_OpponentReadyBothWays) {
-    joiner->selectSkill(PlayerId::White, SkillId::Destroy);
-    joiner->confirmSkill(PlayerId::White);
-    ASSERT_TRUE(waitUntil([&] { return hostLog.opponentReady == 1; }));
-    EXPECT_EQ(joinLog.opponentReady, 0);
-    host->selectSkill(PlayerId::Black, SkillId::Dominate);
-    host->confirmSkill(PlayerId::Black);
-    ASSERT_TRUE(waitUntil([&] { return joinLog.opponentReady == 1; }));
-    ASSERT_TRUE(waitUntil([&] { return joinerStatus() == GameStatus::Running; }));
-    EXPECT_EQ(joiner->viewFor(PlayerId::White).self.skill, SkillId::Destroy);
+TEST_F(RemoteSessionTest, S1_SkillChoiceIsSentToHost) {
+    session->selectSkill(PlayerId::White, SkillId::Destroy);
+    session->selectSkill(PlayerId::Black, SkillId::Dominate);  // 不是自己的顏色，忽略
+    session->confirmSkill(PlayerId::White);
+    ASSERT_EQ(host->sentOf<SelectSkillMessage>().size(), 1u);
+    EXPECT_EQ(host->sentOf<SelectSkillMessage>()[0].skill, SkillId::Destroy);
+    EXPECT_EQ(host->sentOf<ConfirmSkillMessage>().size(), 1u);
 }
 
-TEST_F(RemoteSessionTest, N3_RequestWaitsForHost) {
-    startMatch();
-    joiner->request(PlaceAction{PlayerId::White, {4, 4}});
-    EXPECT_TRUE(joiner->viewFor(PlayerId::White).board.isEmpty({4, 4}));  // 還沒收到主機的結果
-    ASSERT_TRUE(waitUntil([&] { return joiner->viewFor(PlayerId::White).board.at({4, 4}) == Cell::White; }));
-    EXPECT_EQ(host->viewFor(PlayerId::Black).board.at({4, 4}), Cell::White);
-    EXPECT_EQ(joiner->viewFor(PlayerId::White).self.energy, config.startEnergy - 1);
+TEST_F(RemoteSessionTest, U7_OpponentReadyFromHost) {
+    host->receive(OpponentReadyMessage{});
+    EXPECT_EQ(opponentReadyCount, 1);
+}
+
+TEST_F(RemoteSessionTest, N3_RequestIsSentAndViewWaitsForHost) {
+    snapshot(GameStatus::Running);
+    session->request(PlaceAction{PlayerId::Black, {4, 4}});  // N2：一律以自己的顏色送出
+    session->request(PlaceAction{PlayerId::White, {5, 4}});
+    const auto requests = host->sentOf<RequestMessage>();
+    ASSERT_EQ(requests.size(), 2u);
+    EXPECT_EQ(requests[0].seq, 1u);
+    EXPECT_EQ(requests[1].seq, 2u);
+    EXPECT_EQ(std::get<PlaceAction>(requests[0].action).player, PlayerId::White);
+    EXPECT_TRUE(view().board.isEmpty({4, 4}));  // N3：不先改畫面
+
+    snapshot(GameStatus::Running, Pos{4, 4});
+    EXPECT_EQ(view().board.at({4, 4}), Cell::White);
+}
+
+TEST_F(RemoteSessionTest, N4_SnapshotReplacesViewAndNotifies) {
+    const int before = stateChangedCount;
+    snapshot(GameStatus::Running, Pos{2, 3});
+    EXPECT_EQ(view().status, GameStatus::Running);
+    EXPECT_EQ(view().board.at({2, 3}), Cell::White);
+    EXPECT_EQ(stateChangedCount, before + 1);
 }
 
 TEST_F(RemoteSessionTest, P6_RejectReportsReasonAndCell) {
-    startMatch();
-    host->request(PlaceAction{PlayerId::Black, {6, 6}});
-    ASSERT_TRUE(waitUntil([&] { return joiner->viewFor(PlayerId::White).board.at({6, 6}) == Cell::Black; }));
-    joiner->request(PlaceAction{PlayerId::White, {6, 6}});
-    ASSERT_TRUE(waitUntil([&] { return joinLog.rejections.size() == 1; }));
-    EXPECT_EQ(joinLog.rejections[0].first, RejectReason::Occupied);
-    ASSERT_TRUE(joinLog.rejections[0].second.has_value());
-    EXPECT_EQ(joinLog.rejections[0].second->x, 6);
-    EXPECT_EQ(joinLog.rejections[0].second->y, 6);
+    snapshot(GameStatus::Running);
+    session->request(PlaceAction{PlayerId::White, {6, 6}});
+    host->receive(RejectMessage{1, RejectReason::Occupied});
+    host->receive(RejectMessage{99, RejectReason::NoEnergy});  // 不認得的 seq：沒有位置
+    ASSERT_EQ(rejections.size(), 2u);
+    EXPECT_EQ(rejections[0].player, PlayerId::White);
+    EXPECT_EQ(rejections[0].reason, RejectReason::Occupied);
+    EXPECT_EQ(rejections[0].pos, std::optional<Pos>(Pos{6, 6}));
+    EXPECT_FALSE(rejections[1].pos.has_value());
 }
 
-TEST_F(RemoteSessionTest, E5_JoinerSeesOnlyOwnEnergy) {
-    startMatch();
-    host->request(PlaceAction{PlayerId::Black, {0, 0}});
-    host->request(PlaceAction{PlayerId::Black, {2, 0}});
-    ASSERT_TRUE(waitUntil([&] { return joiner->viewFor(PlayerId::White).board.at({2, 0}) == Cell::Black; }));
-    EXPECT_EQ(joiner->viewFor(PlayerId::White).self.energy, config.startEnergy);
-    EXPECT_EQ(host->viewFor(PlayerId::Black).self.energy, config.startEnergy - 2);
+TEST_F(RemoteSessionTest, U11_LinesClearedForwarded) {
+    snapshot(GameStatus::Running);
+    host->receive(LinesClearedMessage{{ClearedLine{PlayerId::White, {{0, 3}, {1, 3}, {2, 3}, {3, 3}, {4, 3}}}}});
+    ASSERT_EQ(cleared.size(), 1u);
+    EXPECT_EQ(cleared[0][0].stones.size(), 5u);
 }
 
-TEST_F(RemoteSessionTest, S1_OpponentSkillRevealedAfterUse) {
-    startMatch();
-    EXPECT_FALSE(joiner->viewFor(PlayerId::White).opponentSkillRevealed.has_value());
-    host->request(SkillAction{PlayerId::Black, SkillId::Dominate, std::nullopt});
-    ASSERT_TRUE(waitUntil([&] { return joiner->viewFor(PlayerId::White).opponentSkillRevealed.has_value(); }));
-    EXPECT_EQ(*joiner->viewFor(PlayerId::White).opponentSkillRevealed, SkillId::Dominate);
+TEST_F(RemoteSessionTest, U6_GameOverEmittedOnce) {
+    snapshot(GameStatus::Running);
+    snapshot(GameStatus::WhiteWon);
+    snapshot(GameStatus::WhiteWon);  // 結束後的快照不再重複通知
+    EXPECT_EQ(gameOver, std::vector<GameStatus>{GameStatus::WhiteWon});
 }
 
-TEST_F(RemoteSessionTest, SX2_JoinerDestroyIsVisibleToBoth) {
-    startMatch();
-    joiner->request(SkillAction{PlayerId::White, SkillId::Destroy, Pos{7, 7}});
-    ASSERT_TRUE(waitUntil([&] { return joiner->viewFor(PlayerId::White).board.at({7, 7}) == Cell::Destroyed; }));
-    EXPECT_EQ(host->viewFor(PlayerId::Black).board.at({5, 5}), Cell::Destroyed);
-    EXPECT_EQ(*host->viewFor(PlayerId::Black).opponentSkillRevealed, SkillId::Destroy);
+TEST_F(RemoteSessionTest, N6_W5_ConnectionLossAbortsMatch) {
+    snapshot(GameStatus::Running);
+    host->loseConnection();
+    EXPECT_EQ(view().status, GameStatus::Aborted);
+    EXPECT_EQ(connectionLostCount, 1);
+    EXPECT_EQ(opponentLeftCount, 0);
 }
 
-TEST_F(RemoteSessionTest, U11_W8_LinesClearedAndGameOverReachJoiner) {
-    startMatch();
-    for (int x = 0; x < 5; ++x) {
-        joiner->request(PlaceAction{PlayerId::White, {x, 3}});
-    }
-    ASSERT_TRUE(waitUntil([&] { return joinLog.cleared.size() == 1 && !joinLog.gameOver.empty(); }));
-    EXPECT_EQ(joinLog.cleared[0][0].stones.size(), 5u);
-    EXPECT_EQ(joinLog.gameOver, std::vector<GameStatus>{GameStatus::WhiteWon});
-    EXPECT_EQ(joinerStatus(), GameStatus::WhiteWon);
-    EXPECT_EQ(joiner->viewFor(PlayerId::White).scores[1], 5);
-    EXPECT_EQ(hostStatus(), GameStatus::WhiteWon);
+TEST_F(RemoteSessionTest, N8_OpponentLeftIsNotConnectionLoss) {
+    snapshot(GameStatus::Running);
+    host->opponentLeaves();
+    EXPECT_EQ(view().status, GameStatus::Aborted);
+    EXPECT_EQ(opponentLeftCount, 1);
+    EXPECT_EQ(connectionLostCount, 0);
+}
+
+TEST_F(RemoteSessionTest, G4_ConnectionLossAfterGameOverKeepsResult) {
+    snapshot(GameStatus::WhiteWon);
+    host->loseConnection();
+    EXPECT_EQ(view().status, GameStatus::WhiteWon);
+}
+
+TEST_F(RemoteSessionTest, N8_LeaveSendsLeaveAndAborts) {
+    snapshot(GameStatus::Running);
+    session->leave();
+    EXPECT_TRUE(host->leaveSent);
+    EXPECT_EQ(view().status, GameStatus::Aborted);
+}
+
+TEST_F(RemoteSessionTest, N9_OnlyOneOutgoingInvite) {
+    snapshot(GameStatus::Running);
+    session->requestRematch();
+    session->requestRematch();
+    EXPECT_EQ(host->sentOf<RematchRequestMessage>().size(), 1u);
+    host->receive(RematchReplyMessage{false});
+    EXPECT_EQ(rematchDeclinedCount, 1);
+    session->requestRematch();  // 拒絕後可以再邀請
+    EXPECT_EQ(host->sentOf<RematchRequestMessage>().size(), 2u);
+}
+
+TEST_F(RemoteSessionTest, N9_AnswerIncomingInvite) {
+    snapshot(GameStatus::Running);
+    session->answerRematch(true);  // 沒有邀請時忽略
+    EXPECT_TRUE(host->sentOf<RematchReplyMessage>().empty());
+    host->receive(RematchRequestMessage{});
+    EXPECT_EQ(rematchRequestedCount, 1);
+    session->answerRematch(false);
+    ASSERT_EQ(host->sentOf<RematchReplyMessage>().size(), 1u);
+    EXPECT_FALSE(host->sentOf<RematchReplyMessage>()[0].accept);
+}
+
+TEST_F(RemoteSessionTest, N9_InviteIgnoredDuringSkillSelect) {
+    host->receive(RematchRequestMessage{});
+    session->requestRematch();
+    EXPECT_EQ(rematchRequestedCount, 0);
+    EXPECT_TRUE(host->sentOf<RematchRequestMessage>().empty());
+}
+
+TEST_F(RemoteSessionTest, G4_RematchAfterGameOver) {
+    snapshot(GameStatus::BlackWon);
+    session->requestRematch();
+    EXPECT_EQ(host->sentOf<RematchMessage>().size(), 1u);  // G4：不是 N9 的邀請
+    EXPECT_TRUE(host->sentOf<RematchRequestMessage>().empty());
 }

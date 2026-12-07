@@ -105,11 +105,10 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net` 沒有連
 
 白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
 
-目前的違規（2026-12，共 9 項，另有 1 項接受）：
+目前的違規（2026-12，R2 之後共 7 項，另有 1 項接受）：
 
 |檔案|include|原因|預計|
 |---|---|---|---|
-|`app/host_session.h`、`app/remote_session.h`|`net/network_manager.h`|Session 直接持有具體的 NetworkManager（違反 DIP）|R2 Transport 介面|
 |`app/host_session.h`、`app/remote_session.h`|`QTimer`、`QElapsedTimer`|Session 自己開計時器|R3 Ticker 注入|
 |`app/game_clock.h`|`QObject`、`QTimer`、`QElapsedTimer`|GameClock 是 Frameworks 圈的元件，放在 `src/app`|R3|
 |`app/game_controller.h`|`QObject`|Use Case 用 Qt signal 通知事件|R5 GameEvents 介面|
@@ -591,15 +590,26 @@ struct NetConfig {                  // 時間設定集中在這裡，測試可�
     int leaveGracePeriod = 1000;    // N8：送出 leave 後等對方關閉連線的最長時間
 };
 
-class NetworkManager : public QObject {
+// src/core/transport.h：一條已經握手完成的連線（R2）。純 C++，Session 只依賴它
+class Transport {
+public:
+    virtual ~Transport() = default;
+    virtual void send(const Message&) = 0;
+    virtual void sendLeave() = 0;                       // N8
+    std::function<void(const Message&)> onMessage;      // hello、welcome、ping、leave 以外的訊息
+    std::function<void()> onOpponentLeft;               // N8：收到 leave
+    std::function<void()> onDisconnected;               // N6：心跳逾時或 socket 斷開
+};
+
+class NetworkManager : public QObject, public Transport {
     Q_OBJECT
 public:
     explicit NetworkManager(NetConfig = {}, QObject* parent = nullptr);
     bool host(const MatchConfig&, quint16 port);   // QTcpServer；config 在握手時以 welcome 傳給加入方（N7）
     void join(const QHostAddress&, quint16 port);  // QTcpSocket；連上後送 hello
     bool isConnected() const;                      // 握手完成且尚未斷線
-    void send(const Message&);                     // 任何協定訊息（protocol.h），握手完成後才送
-    void sendLeave();                              // N8：送出 leave 後斷線，不再發 signal
+    void send(const Message&) override;            // 任何協定訊息（core/messages.h），握手完成後才送
+    void sendLeave() override;                     // N8：送出 leave 後斷線，不再發 signal、不再呼叫 callback
     void close();                                  // 不通知對方、不發 signal
 signals:
     void connected(MatchConfig, PlayerId yourColor);   // 握手完成
@@ -610,13 +620,19 @@ signals:
 };
 ```
 
+`messageReceived`、`opponentLeft`、`disconnected` 發出時，同時呼叫對應的 Transport callback（有設定的話）。握手階段（`connected`、`versionMismatch`）只有 MainWindow 用 signal 接；握手完成後 NetworkManager 以 `std::unique_ptr<Transport>` 交給 HostSession／RemoteSession，Session 只認得 `Transport`，不 include `net/`（design §2.2 AR5）。
+
+`Transport` 和訊息型別放在 `src/core`，因為 `src/app`（使用它）與 `src/net`（實作它）都只能依賴 core（比照 `core/ai_player.h`）。Session 的測試用 `tests/app/fake_transport.h`：記錄送出的訊息，直接呼叫 callback 模擬收到訊息、對手離開與斷線，不開 socket。NetworkManager 沒有測試專用的方法；它的測試用手動操作的 `QTcpSocket`／`QTcpServer` 當對手，製造真的斷線與真的沒有回應（N6）。
+
+HostSession 的快照間隔（N4）由建構子傳入，MainWindow 從 `NetConfig::snapshotInterval` 取值。
+
 NetworkManager 只負責連線本身：主機只接受一位對手（握手完成後停止監聽，握手前多出來的連線直接關閉，N1）、握手比對版本（主機收到版本不同的 `hello` 時仍回 `welcome` 告知自己的版本，然後斷線並繼續等下一位；加入方看到版本不同就發 `versionMismatch`，N5）、心跳與逾時（N6）、`leave`（N8）。遊戲內容的訊息一律經 `send`／`messageReceived` 交給 HostSession、RemoteSession 處理。
 
-**協定**：每則訊息是一行 JSON（以 `\n` 結尾），編碼與解碼放在 `src/net/protocol.h/.cpp`，函式寫成純函式，方便單元測試。
+**協定**：每則訊息是一行 JSON（以 `\n` 結尾），訊息型別定義在 `src/core/messages.h`（純 C++），編碼與解碼放在 `src/net/protocol.h/.cpp`，函式寫成純函式，方便單元測試。
 
 |type|方向|內容|
 |---|---|---|
-|`hello`|加入方 → 主機|`version`（`kProtocolVersion`，整數常數，定義於 `protocol.h`；不同就拒絕，spec N5）|
+|`hello`|加入方 → 主機|`version`（`kProtocolVersion`，整數常數，定義於 `core/messages.h`；不同就拒絕，spec N5）|
 |`welcome`|主機 → 加入方|`version`、`config`（MatchConfig 中 `showAiInfo`、`ai` 以外的全部對局規則，spec N7）、`yourColor`|
 |`select_skill`|加入方 → 主機|`skill`（選擇階段可多次送出，以最後一次為準）|
 |`confirm_skill`|加入方 → 主機|—|

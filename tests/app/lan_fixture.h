@@ -9,6 +9,7 @@
 #include "../qt_wait.h"
 #include "app/host_session.h"
 #include "app/remote_session.h"
+#include "net/network_manager.h"
 
 // 用 localhost 連起一組 HostSession（黑方）與 RemoteSession（白方）的整合測試骨架
 inline NetConfig fastLanConfig() {
@@ -66,9 +67,7 @@ protected:
         joinNet->join(QHostAddress::LocalHost, hostNet->serverPort());
         ASSERT_TRUE(waitUntil([&] { return hostNet->isConnected() && joinedColor.has_value(); }));
         joinNet->disconnect();
-        hostNetwork = hostNet.get();
-        joinNetwork = joinNet.get();
-        host = std::make_unique<HostSession>(config, std::move(hostNet));
+        host = std::make_unique<HostSession>(config, std::move(hostNet), fastLanConfig().snapshotInterval);
         joiner = std::make_unique<RemoteSession>(*joinedConfig, *joinedColor, std::move(joinNet));
         hostLog.attach(*host);
         joinLog.attach(*joiner);
@@ -89,8 +88,6 @@ protected:
     MatchConfig config;
     std::unique_ptr<HostSession> host;
     std::unique_ptr<RemoteSession> joiner;
-    NetworkManager* hostNetwork = nullptr;
-    NetworkManager* joinNetwork = nullptr;
     SessionLog hostLog;
     SessionLog joinLog;
 };

@@ -73,6 +73,26 @@ std::unique_ptr<QTcpSocket> rawJoin(quint16 port, int version) {
     return socket;
 }
 
+// 用一般 server 假裝成主機：接受連線、讀掉 hello、回 welcome，之後不再說話（不送 ping）
+struct RawHost {
+    RawHost() { EXPECT_TRUE(server.listen(QHostAddress::LocalHost, 0)); }
+
+    // joiner 已經呼叫 join(..., port()) 之後才呼叫；回傳時 joiner 已收到 welcome
+    void acceptAndWelcome(const Recorder& joinerLog) {
+        ASSERT_TRUE(waitUntil([&] { return server.hasPendingConnections(); }));
+        peer = server.nextPendingConnection();
+        ASSERT_TRUE(waitUntil([&] { return peer->canReadLine(); }));
+        peer->readLine();  // hello
+        peer->write(encodeMessage(WelcomeMessage{kProtocolVersion, MatchConfig{}, PlayerId::White}));
+        ASSERT_TRUE(waitUntil([&] { return joinerLog.color.has_value(); }));
+    }
+
+    quint16 port() const { return server.serverPort(); }
+
+    QTcpServer server;
+    QTcpSocket* peer = nullptr;
+};
+
 }  // namespace
 
 TEST(NetConfigTest, N1_N4_N6_DefaultValues) {
@@ -193,12 +213,65 @@ TEST_F(NetworkManagerTest, N6_SilentPeerTimesOut) {
     EXPECT_FALSE(host.isConnected());
 }
 
-TEST_F(NetworkManagerTest, N6_SocketLossDetectedByBothSides) {
-    connectJoiner();
-    joiner.simulateConnectionLoss();
-    EXPECT_EQ(joinerLog.disconnectedCount, 1);
+// N6：對方的 socket 真的被關掉（不經 leave），主機要發出 disconnected，不是 opponentLeft
+TEST_F(NetworkManagerTest, N6_HostDetectsJoinerSocketLoss) {
+    auto socket = rawJoin(host.serverPort(), kProtocolVersion);
+    ASSERT_TRUE(waitUntil([&] { return hostLog.color.has_value(); }));
+    socket->abort();
     EXPECT_TRUE(waitUntil([&] { return hostLog.disconnectedCount == 1; }));
     EXPECT_EQ(hostLog.leftCount, 0);
+    EXPECT_FALSE(host.isConnected());
+}
+
+TEST(NetworkManagerJoinTest, N6_JoinerDetectsHostSocketLoss) {
+    RawHost fakeHost;
+    NetworkManager joiner{fastConfig()};
+    Recorder log{joiner};
+    joiner.join(QHostAddress::LocalHost, fakeHost.port());
+    fakeHost.acceptAndWelcome(log);
+    fakeHost.peer->abort();
+    EXPECT_TRUE(waitUntil([&] { return log.disconnectedCount == 1; }));
+    EXPECT_EQ(log.leftCount, 0);
+    EXPECT_FALSE(joiner.isConnected());
+}
+
+// N6：主機的程式卡住（連線還在，但什麼都不送，連 ping 也沒有），加入方等到逾時才判定斷線
+TEST(NetworkManagerJoinTest, N6_SilentHostTimesOut) {
+    RawHost fakeHost;
+    NetworkManager joiner{fastConfig()};
+    Recorder log{joiner};
+    joiner.join(QHostAddress::LocalHost, fakeHost.port());
+    fakeHost.acceptAndWelcome(log);
+    QElapsedTimer timer;
+    timer.start();
+    ASSERT_TRUE(waitUntil([&] { return log.disconnectedCount == 1; }, 3000));
+    EXPECT_GE(timer.elapsed(), fastConfig().timeout - 100);
+    EXPECT_FALSE(joiner.isConnected());
+}
+
+// design §4.9：Transport 的 callback 和對應的 signal 一起發生
+TEST_F(NetworkManagerTest, N4_TransportCallbacksFollowSignals) {
+    connectJoiner();
+    Transport& transport = host;
+    std::vector<Message> messages;
+    int left = 0;
+    transport.onMessage = [&](const Message& m) { messages.push_back(m); };
+    transport.onOpponentLeft = [&] { ++left; };
+    joiner.send(SelectSkillMessage{SkillId::Dominate});
+    ASSERT_TRUE(waitUntil([&] { return messages.size() == 1; }));
+    EXPECT_TRUE(std::holds_alternative<SelectSkillMessage>(messages[0]));
+    joiner.sendLeave();
+    EXPECT_TRUE(waitUntil([&] { return left == 1; }));
+}
+
+TEST_F(NetworkManagerTest, N6_TransportDisconnectCallback) {
+    auto socket = rawJoin(host.serverPort(), kProtocolVersion);
+    ASSERT_TRUE(waitUntil([&] { return hostLog.color.has_value(); }));
+    int lost = 0;
+    host.onDisconnected = [&] { ++lost; };
+    socket->abort();
+    EXPECT_TRUE(waitUntil([&] { return lost == 1; }));
+    EXPECT_EQ(hostLog.disconnectedCount, 1);
 }
 
 TEST_F(NetworkManagerTest, N8_LeaveIsNotDisconnect) {

@@ -71,17 +71,6 @@ void NetworkManager::close() {
     releaseSocket();
 }
 
-void NetworkManager::simulateConnectionLoss() {
-    if (socket) {
-        socket->abort();
-        onSocketLost();
-    }
-}
-
-void NetworkManager::stopHeartbeat() {
-    heartbeatTimer.stop();
-}
-
 void NetworkManager::adopt(QTcpSocket* s) {
     socket = s;
     lastReceived.start();
@@ -152,9 +141,15 @@ void NetworkManager::handle(const Message& message) {
     if (std::holds_alternative<LeaveMessage>(message)) {
         releaseSocket();
         emit opponentLeft();  // N8：不是 disconnected
+        if (onOpponentLeft) {
+            onOpponentLeft();  // Transport（design §4.9）
+        }
         return;
     }
     emit messageReceived(message);
+    if (onMessage) {
+        onMessage(message);
+    }
 }
 
 void NetworkManager::write(const Message& message) {
@@ -185,6 +180,9 @@ void NetworkManager::onSocketLost() {
     timeoutTimer.stop();
     if (notify) {
         emit disconnected();
+        if (onDisconnected) {
+            onDisconnected();
+        }
     }
 }
 

@@ -10,7 +10,7 @@
 
 #include "app/game_session.h"
 #include "core/config.h"
-#include "net/network_manager.h"
+#include "core/transport.h"
 
 // 區網加入方（spec N3、design §4.6）：不執行任何規則，操作轉成網路訊息送給主機，
 // 只保存最近一次快照的 PlayerView；viewFor 只能取自己的顏色（不支援 M1a）。
@@ -20,7 +20,7 @@ public:
     static constexpr std::size_t kMaxPendingRequests = 64;  // 記住多少個還沒被拒絕的請求位置（P6 提示用）
 
     // network 必須已經握手完成；config 與 me 來自 welcome（N7）
-    RemoteSession(MatchConfig, PlayerId me, std::unique_ptr<NetworkManager> network, QObject* parent = nullptr);
+    RemoteSession(MatchConfig, PlayerId me, std::unique_ptr<Transport> network, QObject* parent = nullptr);
 
     void selectSkill(PlayerId, SkillId) override;
     void confirmSkill(PlayerId) override;
@@ -41,7 +41,7 @@ private:
 
     MatchConfig config;
     PlayerId me;
-    std::unique_ptr<NetworkManager> network;
+    std::unique_ptr<Transport> network;
     PlayerView latest;
     QElapsedTimer sinceSnapshot;
     QTimer refreshTimer;  // 對局中定時發 stateChanged，讓畫面跟著 extrapolate 更新

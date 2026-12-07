@@ -5,7 +5,7 @@
 #include <memory>
 
 #include "app/local_session.h"
-#include "net/network_manager.h"
+#include "core/transport.h"
 
 // 區網主機端（spec M2、N1、N2、N4、N7、N8、N9）：本機玩家為黑方，規則照 LocalSession 在本機執行，
 // 加入方（白方）的操作從網路進同一個 GameController::submit（N2）。
@@ -16,8 +16,8 @@ public:
     static constexpr PlayerId kHostColor = PlayerId::Black;
     static constexpr PlayerId kRemoteColor = PlayerId::White;
 
-    // network 必須已經握手完成（NetworkManager::connected 之後）
-    HostSession(MatchConfig, std::unique_ptr<NetworkManager> network, QObject* parent = nullptr);
+    // network 必須已經握手完成；snapshotInterval 為對局中定時送快照的間隔（N4，正式程式取自 NetConfig）
+    HostSession(MatchConfig, std::unique_ptr<Transport> network, TimeMs snapshotInterval, QObject* parent = nullptr);
 
     void requestRematch() override;     // 結束後：雙方都按才重開（G4）；對局中：送出邀請（N9）
     void answerRematch(bool) override;  // N9
@@ -34,7 +34,7 @@ private:
     void clearRematchFlags();
     GameStatus status() const { return controller.viewFor(kHostColor).status; }
 
-    std::unique_ptr<NetworkManager> network;
+    std::unique_ptr<Transport> network;
     QTimer snapshotTimer;
     bool inTick = false;
     bool localRematch = false;    // G4：結束後本機已按「再來一局」

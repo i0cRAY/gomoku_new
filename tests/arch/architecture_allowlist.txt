@@ -4,10 +4,6 @@
 # 修好一項就刪掉那一行；不要為了讓測試通過而新增違規。
 # 違規數 = 不是「接受」的行數，只能減少。
 
-# R2 Transport 介面：Session 直接持有具體的 NetworkManager（違反 DIP）
-src/app/host_session.h      net/network_manager.h   R2
-src/app/remote_session.h    net/network_manager.h   R2
-
 # R3 時間來源注入：Session 自己開計時器；GameClock 屬於 Frameworks 圈
 src/app/host_session.h      QTimer                  R3
 src/app/remote_session.h    QTimer                  R3

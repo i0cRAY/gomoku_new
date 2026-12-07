@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include "core/config.h"
+#include "core/transport.h"
 #include "core/types.h"
 #include "net/protocol.h"
 
@@ -24,7 +25,7 @@ struct NetConfig {
 
 // 一條 TCP 連線（design §4.9）：主機只接受一位對手（N1）、握手時比對協定版本（N5）、
 // 心跳與逾時（N6）、leave 後斷線（N8）。訊息內容由 protocol 編解碼，這裡不解讀遊戲內容。
-class NetworkManager : public QObject {
+class NetworkManager : public QObject, public Transport {
     Q_OBJECT
 public:
     explicit NetworkManager(NetConfig = {}, QObject* parent = nullptr);
@@ -38,11 +39,9 @@ public:
 
     const NetConfig& netConfig() const { return config; }
     bool isConnected() const { return handshaken; }  // 握手完成且尚未斷線
-    void send(const Message&);                       // 握手完成後才會送出
-    void sendLeave();                                // N8：送出 leave 後斷線，不再發出任何 signal
+    void send(const Message&) override;              // 握手完成後才會送出
+    void sendLeave() override;                       // N8：送出 leave 後斷線，不再發出任何 signal、不再呼叫 callback
     void close();                                    // 不通知對方、不發 signal，直接結束連線
-    void simulateConnectionLoss();                   // 測試用：像網路線被拔掉一樣中斷，並發出 disconnected
-    void stopHeartbeat();                            // 測試用：像程式卡住一樣不再送 ping（N6）
 
 signals:
     void connected(MatchConfig, PlayerId yourColor);  // 握手完成：主機收到相同版本的 hello、加入方收到 welcome

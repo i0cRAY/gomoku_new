@@ -26,11 +26,9 @@ std::optional<Pos> targetOf(const Action& action) {
 
 }  // namespace
 
-RemoteSession::RemoteSession(MatchConfig config, PlayerId me, std::unique_ptr<NetworkManager> network,
+RemoteSession::RemoteSession(MatchConfig config, PlayerId me, std::unique_ptr<Transport> network,
                              QObject* parent)
     : GameSession(parent), config(config), me(me), network(std::move(network)) {
-    this->network->setParent(nullptr);  // 由 unique_ptr 管理
-
     // 收到第一張快照之前先顯示技能選擇
     latest.me = me;
     latest.mode = config.mode;
@@ -38,9 +36,9 @@ RemoteSession::RemoteSession(MatchConfig config, PlayerId me, std::unique_ptr<Ne
     latest.timeRemaining = config.timeLimit;
     sinceSnapshot.start();
 
-    connect(this->network.get(), &NetworkManager::messageReceived, this, &RemoteSession::onMessage);
-    connect(this->network.get(), &NetworkManager::opponentLeft, this, [this] { onConnectionEnded(true); });
-    connect(this->network.get(), &NetworkManager::disconnected, this, [this] { onConnectionEnded(false); });
+    this->network->onMessage = [this](const Message& m) { onMessage(m); };
+    this->network->onOpponentLeft = [this] { onConnectionEnded(true); };
+    this->network->onDisconnected = [this] { onConnectionEnded(false); };
 
     refreshTimer.setInterval(static_cast<int>(GameClock::kTickInterval));
     connect(&refreshTimer, &QTimer::timeout, this, &GameSession::stateChanged);

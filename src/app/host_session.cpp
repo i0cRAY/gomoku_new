@@ -15,13 +15,12 @@ bool isOver(GameStatus status) {
 
 }  // namespace
 
-HostSession::HostSession(MatchConfig config, std::unique_ptr<NetworkManager> network, QObject* parent)
+HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network, TimeMs snapshotInterval,
+                         QObject* parent)
     : LocalSession(config, kHostColor, parent), network(std::move(network)) {
-    this->network->setParent(nullptr);  // 由 unique_ptr 管理
-
-    connect(this->network.get(), &NetworkManager::messageReceived, this, &HostSession::onMessage);
-    connect(this->network.get(), &NetworkManager::opponentLeft, this, [this] { onConnectionEnded(true); });
-    connect(this->network.get(), &NetworkManager::disconnected, this, [this] { onConnectionEnded(false); });
+    this->network->onMessage = [this](const Message& m) { onMessage(m); };
+    this->network->onOpponentLeft = [this] { onConnectionEnded(true); };
+    this->network->onDisconnected = [this] { onConnectionEnded(false); };
 
     // N4：每次狀態改變就送；tick 造成的變化交給定時快照，除非對局狀態改變
     connect(&controller, &GameController::stateChanged, this, [this] {
@@ -39,7 +38,7 @@ HostSession::HostSession(MatchConfig config, std::unique_ptr<NetworkManager> net
     });
     connect(&controller, &GameController::gameOver, this, [this] { clearRematchFlags(); });
 
-    snapshotTimer.setInterval(this->network->netConfig().snapshotInterval);
+    snapshotTimer.setInterval(static_cast<int>(snapshotInterval));
     connect(&snapshotTimer, &QTimer::timeout, this, [this] {
         if (isInMatch(status())) {
             sendSnapshot();

@@ -335,11 +335,15 @@
         - AR6：白名單內的違規通過；白名單外的新違規失敗；白名單裡已不存在的違規失敗
         - 真實的 `src/` 和白名單完全一致
     - 驗收：在 `src/app/game_controller.cpp` 暫時加一行 `#include <QTimer>`，ctest 要失敗，訊息指出檔案與規則
-- [ ] **R2 Transport 介面**　規格：design §2.2、N1–N9
-    - `src/app/transport.h`：純 C++ 抽象類（送訊息、收訊息與斷線用 callback）；`NetworkManager` 實作它
-    - HostSession、RemoteSession 改收 `std::unique_ptr<Transport>`，不再 include `net/network_manager.h`
-    - Session 測試改用 `FakeTransport`，不開 socket；`NetworkManager` 的測試用方法（`simulateConnectionLoss`、`stopHeartbeat`）視情況移除
-    - 白名單刪掉 2 行；記錄 `app_tests` 改前改後的執行時間
+- [x] **R2 Transport 介面**　規格：design §2.2、§4.9、N1–N9
+    - 訊息型別（14 種與 `Message`、`kProtocolVersion`）原封搬到 `src/core/messages.h`，`net/protocol.h` 只留編解碼
+    - `src/core/transport.h`：純 C++ 抽象類（`send`、`sendLeave`，收訊息、對手離開、斷線用 callback）；`NetworkManager` 實作它，原本的 signal 保留給握手階段
+    - HostSession、RemoteSession 改收 `std::unique_ptr<Transport>`，不再 include `net/network_manager.h`；快照間隔改由 HostSession 建構子傳入
+    - 測試：
+        - HostSession、RemoteSession 改用 `FakeTransport`，不開 socket；斷線、對手離開改由 FakeTransport 觸發（N6、N8、W5）
+        - 刪除 `NetworkManager` 的測試用方法 `simulateConnectionLoss`、`stopHeartbeat`；它的 N6 測試改用手動操作的原始 socket 當對手（真的斷線、真的沒有回應）
+        - LanMatchTest 保留真實連線當端對端測試
+    - 白名單刪掉 2 行；記錄 Session 測試改前改後的執行時間
 - [ ] **R3 時間來源注入**　規格：design §2.2、§4.7
     - 純 C++ 的 `Ticker`／時鐘介面（現在時間、定時回呼）；`GameClock` 改成它的 Qt 實作，移出 `src/app`
     - LocalSession、HostSession、RemoteSession 的 `GameClock`、`snapshotTimer`、`refreshTimer` 都改用注入的介面；測試用手動推進的假時鐘
