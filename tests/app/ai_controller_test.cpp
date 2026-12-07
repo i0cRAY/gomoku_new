@@ -6,6 +6,7 @@
 #include "app/game_controller.h"
 #include "app/local_session.h"
 #include "core/ai_engine.h"
+#include "manual_clock.h"
 
 namespace {
 
@@ -191,7 +192,8 @@ TEST_F(AIControllerTest, G4_AIChoosesAgainAfterRestart) {
 }
 
 TEST_F(AIControllerTest, U7_LocalSessionReportsAIReady) {
-    LocalSession session(config, PlayerId::Black);
+    ManualClock clock;
+    LocalSession session(config, PlayerId::Black, clock);
     int ready = 0;
     QObject::connect(&session, &GameSession::opponentReady, [&] { ++ready; });
     session.attachAI(PlayerId::White, 7);

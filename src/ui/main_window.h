@@ -19,6 +19,7 @@
 #include "app/game_session.h"
 #include "core/config.h"
 #include "net/network_manager.h"
+#include "platform/qt_clock.h"
 #include "ui/board_input.h"
 #include "ui/board_view.h"
 #include "ui/hud_view.h"
@@ -83,6 +84,7 @@ private:
     QWidget* waitPage;
     QLabel* waitLabel;
 
+    QtClock clock;  // 所有 Session 共用的時間來源（design §4.7）；宣告在 session 前面，比它活得久
     std::unique_ptr<GameSession> session;
     std::vector<PlayerId> localPlayers;
     std::optional<PlayerId> aiPlayer;  // M1 才有值

@@ -11,7 +11,7 @@ namespace arch {
 
 namespace {
 
-enum class Layer { Core, Net, App, Unrestricted };
+enum class Layer { Core, Net, App, Platform, Unrestricted };
 
 constexpr const char* kForbiddenCoreNames[] = {"random_device", "system_clock", "steady_clock",
                                                "high_resolution_clock"};  // AR2
@@ -21,6 +21,7 @@ Layer layerOf(const std::string& path) {
     if (startsWith("src/core/")) return Layer::Core;
     if (startsWith("src/net/")) return Layer::Net;
     if (startsWith("src/app/")) return Layer::App;
+    if (startsWith("src/platform/")) return Layer::Platform;
     return Layer::Unrestricted;
 }
 
@@ -121,6 +122,9 @@ std::string ruleFor(Layer layer, const Include& inc) {
         case Layer::App:
             if (isUnder(inc, "ui/")) return "AR4";
             if (isQt(inc) || isUnder(inc, "net/")) return "AR5";
+            break;
+        case Layer::Platform:
+            if (isUnder(inc, "app/") || isUnder(inc, "net/") || isUnder(inc, "ui/")) return "AR7";
             break;
         case Layer::Unrestricted:
             break;

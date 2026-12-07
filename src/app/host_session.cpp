@@ -15,9 +15,9 @@ bool isOver(GameStatus status) {
 
 }  // namespace
 
-HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network, TimeMs snapshotInterval,
+HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network, TimeMs snapshotInterval, Clock& clock,
                          QObject* parent)
-    : LocalSession(config, kHostColor, parent), network(std::move(network)) {
+    : LocalSession(config, kHostColor, clock, parent), network(std::move(network)) {
     this->network->onMessage = [this](const Message& m) { onMessage(m); };
     this->network->onOpponentLeft = [this] { onConnectionEnded(true); };
     this->network->onDisconnected = [this] { onConnectionEnded(false); };
@@ -38,13 +38,12 @@ HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network,
     });
     connect(&controller, &GameController::gameOver, this, [this] { clearRematchFlags(); });
 
-    snapshotTimer.setInterval(static_cast<int>(snapshotInterval));
-    connect(&snapshotTimer, &QTimer::timeout, this, [this] {
+    snapshotTimer = clock.createTimer(snapshotInterval, [this] {
         if (isInMatch(status())) {
             sendSnapshot();
         }
     });
-    snapshotTimer.start();
+    snapshotTimer->start();
     sendSnapshot();  // 加入方一連上就看到技能選擇畫面
 }
 
@@ -138,7 +137,7 @@ void HostSession::leave() {
 }
 
 void HostSession::onConnectionEnded(bool opponentLeft) {
-    snapshotTimer.stop();
+    snapshotTimer->stop();
     LocalSession::leave();  // W5：中止本局，不計勝負
     clearRematchFlags();
     if (opponentLeft) {

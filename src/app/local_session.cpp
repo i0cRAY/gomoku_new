@@ -4,8 +4,8 @@
 
 #include "core/ai_engine.h"
 
-LocalSession::LocalSession(MatchConfig config, PlayerId localPlayer, QObject* parent)
-    : GameSession(parent), config(config), localPlayer(localPlayer), controller(config) {
+LocalSession::LocalSession(MatchConfig config, PlayerId localPlayer, Clock& clock, QObject* parent)
+    : GameSession(parent), config(config), localPlayer(localPlayer), controller(config), gameClock(clock) {
     connect(&controller, &GameController::stateChanged, this, &GameSession::stateChanged);
     connect(&controller, &GameController::actionRejected, this, &GameSession::actionRejected);
     connect(&controller, &GameController::linesCleared, this, &GameSession::linesCleared);
@@ -19,7 +19,7 @@ LocalSession::LocalSession(MatchConfig config, PlayerId localPlayer, QObject* pa
             emit opponentReady();
         }
     });
-    connect(&gameClock, &GameClock::tick, this, &LocalSession::onTick);
+    gameClock.onTick = [this](TimeMs now) { onTick(now); };
 }
 
 void LocalSession::onTick(TimeMs now) {

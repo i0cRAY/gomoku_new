@@ -144,6 +144,23 @@ TEST(ArchitectureTest, AR5_IgnoresCommentedOutInclude) {
     EXPECT_TRUE(found.empty());
 }
 
+// ---- AR7：platform 只放 core 介面的 Qt 實作，不依賴 app、net、ui ----
+
+TEST(ArchitectureTest, AR7_PlatformMayNotIncludeAppNetOrUi) {
+    const auto found = checkSource("src/platform/qt_clock.h",
+                                   "#include \"app/game_clock.h\"\n#include \"net/protocol.h\"\n"
+                                   "#include \"ui/hud_model.h\"\n");
+    EXPECT_TRUE(hasViolation(found, "app/game_clock.h", "AR7"));
+    EXPECT_TRUE(hasViolation(found, "net/protocol.h", "AR7"));
+    EXPECT_TRUE(hasViolation(found, "ui/hud_model.h", "AR7"));
+}
+
+TEST(ArchitectureTest, AR7_PlatformMayIncludeQtAndCore) {
+    const auto found = checkSource("src/platform/qt_clock.cpp",
+                                   "#include <QTimer>\n#include \"core/clock.h\"\n#include \"platform/qt_clock.h\"\n");
+    EXPECT_TRUE(found.empty());
+}
+
 // ---- AR6：違規和白名單完全一致 ----
 
 TEST(ArchitectureTest, AR6_ParsesAllowlist) {

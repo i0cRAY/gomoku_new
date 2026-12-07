@@ -222,7 +222,7 @@ void MainWindow::startVsAI() {
     whiteHud->setTitle(QStringLiteral("AI（白方）"));
     whiteHud->setReadOnly(true);
     whiteHud->setVisible(config.showAiInfo);
-    startSession({PlayerId::Black}, std::make_unique<LocalSession>(config, PlayerId::Black));
+    startSession({PlayerId::Black}, std::make_unique<LocalSession>(config, PlayerId::Black, clock));
     aiPlayer = PlayerId::White;
     // 先讓技能選擇畫面就緒，AI 確定時才看得到「對手已準備」
     auto* local = static_cast<LocalSession*>(session.get());
@@ -237,7 +237,7 @@ void MainWindow::startLocalDev() {
     whiteHud->setReadOnly(false);
     whiteHud->setSkillKey(QKeySequence(Qt::Key_P));
     whiteHud->show();  // M3：HUD 同時顯示雙方（E5 的例外）
-    startSession({PlayerId::Black, PlayerId::White}, std::make_unique<LocalSession>(config, PlayerId::Black));
+    startSession({PlayerId::Black, PlayerId::White}, std::make_unique<LocalSession>(config, PlayerId::Black, clock));
 }
 
 void MainWindow::startHost() {
@@ -257,7 +257,7 @@ void MainWindow::startHost() {
         whiteHud->hide();  // E5：看不到對手的資訊
         const TimeMs snapshotInterval = ready->netConfig().snapshotInterval;  // N4
         startSession({HostSession::kHostColor},
-                     std::make_unique<HostSession>(config, std::move(ready), snapshotInterval), true);
+                     std::make_unique<HostSession>(config, std::move(ready), snapshotInterval, clock), true);
     });
     pendingNetwork = std::move(network);
     waitLabel->setText(QStringLiteral("等待對手加入…\n\n本機 IP：%1\n埠：%2").arg(localAddresses()).arg(kDefaultPort));
@@ -288,7 +288,7 @@ void MainWindow::startJoin() {
         whiteHud->setReadOnly(false);
         whiteHud->setSkillKey(QKeySequence(Qt::Key_Q));  // U4
         whiteHud->show();
-        startSession({color}, std::make_unique<RemoteSession>(config, color, std::move(ready)), true);
+        startSession({color}, std::make_unique<RemoteSession>(config, color, std::move(ready), clock), true);
     });
     connect(network.get(), &NetworkManager::versionMismatch, this, [this](int hostVersion) {
         cancelWaiting();

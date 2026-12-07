@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "app/remote_session.h"
+#include "app/game_clock.h"
 #include "fake_transport.h"
+#include "manual_clock.h"
 
 // ---- RemoteSession::extrapolate（design §4.9：兩次快照之間依本機時間往前推）----
 
@@ -97,7 +99,7 @@ protected:
         config.targetScore = 5;
         auto transport = std::make_unique<FakeTransport>();
         host = transport.get();
-        session = std::make_unique<RemoteSession>(config, PlayerId::White, std::move(transport));
+        session = std::make_unique<RemoteSession>(config, PlayerId::White, std::move(transport), clock);
         QObject::connect(session.get(), &GameSession::stateChanged, [this] { ++stateChangedCount; });
         QObject::connect(session.get(), &GameSession::opponentReady, [this] { ++opponentReadyCount; });
         QObject::connect(session.get(), &GameSession::opponentLeft, [this] { ++opponentLeftCount; });
@@ -134,6 +136,7 @@ protected:
     };
 
     MatchConfig config;
+    ManualClock clock;  // 必須比 session 活得久
     FakeTransport* host = nullptr;  // 由 session 擁有
     std::unique_ptr<RemoteSession> session;
     int stateChangedCount = 0;
@@ -282,4 +285,40 @@ TEST_F(RemoteSessionTest, G4_RematchAfterGameOver) {
     session->requestRematch();
     EXPECT_EQ(host->sentOf<RematchMessage>().size(), 1u);  // G4：不是 N9 的邀請
     EXPECT_TRUE(host->sentOf<RematchRequestMessage>().empty());
+}
+
+// ---- 兩次快照之間依 Clock 推算（E6、design §4.9）；R3 之前讀的是真實時間，只能測純函式 ----
+
+TEST_F(RemoteSessionTest, E6_ViewExtrapolatesWithClock) {
+    PlayerView v;
+    v.me = PlayerId::White;
+    v.status = GameStatus::Running;
+    v.mode = MatchMode::TimeLimit;
+    v.timeRemaining = 60000;
+    v.self.energy = 2;
+    v.nextEnergyRatio = 0.25;
+    host->receive(SnapshotMessage{v});
+    clock.advance(config.regenInterval / 2);
+    EXPECT_DOUBLE_EQ(view().nextEnergyRatio, 0.75);
+    EXPECT_EQ(view().timeRemaining, 60000 - config.regenInterval / 2);
+
+    host->receive(SnapshotMessage{v});  // 新的快照：從這一刻重新起算
+    EXPECT_DOUBLE_EQ(view().nextEnergyRatio, 0.25);
+}
+
+TEST_F(RemoteSessionTest, U8_RefreshesEveryTickDuringMatch) {
+    snapshot(GameStatus::Running);
+    const int before = stateChangedCount;
+    clock.advance(10 * GameClock::kTickInterval);
+    EXPECT_EQ(stateChangedCount - before, 10);  // 讓能量條、倒數跟著推算連續變化
+}
+
+TEST_F(RemoteSessionTest, U8_NoRefreshOutsideMatch) {
+    clock.advance(1000);  // 技能選擇階段
+    snapshot(GameStatus::Running);
+    snapshot(GameStatus::WhiteWon);
+    const int before = stateChangedCount;
+    clock.advance(1000);
+    EXPECT_EQ(stateChangedCount, before);
+    EXPECT_EQ(clock.activeTimerCount(), 0u);
 }

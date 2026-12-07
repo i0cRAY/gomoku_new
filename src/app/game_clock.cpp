@@ -1,25 +1,28 @@
 #include "app/game_clock.h"
 
-GameClock::GameClock(QObject* parent) : QObject(parent) {
-    timer.setInterval(static_cast<int>(kTickInterval));
-    connect(&timer, &QTimer::timeout, this, [this] { emit tick(now()); });
-}
+GameClock::GameClock(Clock& clock)
+    : clock(clock), timer(clock.createTimer(kTickInterval, [this] {
+          if (onTick) {
+              onTick(now());
+          }
+      })) {}
 
 void GameClock::start(TimeMs startAt) {
     origin = startAt;
-    elapsed.start();
-    timer.start();
+    startedAt = clock.now();
+    running = true;
+    timer->start();
 }
 
 void GameClock::stop() {
-    timer.stop();
-    elapsed.invalidate();
+    running = false;
+    timer->stop();
 }
 
 bool GameClock::isRunning() const {
-    return elapsed.isValid();
+    return running;
 }
 
 TimeMs GameClock::now() const {
-    return isRunning() ? origin + elapsed.elapsed() : origin;
+    return running ? origin + (clock.now() - startedAt) : origin;
 }

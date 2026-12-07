@@ -344,10 +344,20 @@
         - 刪除 `NetworkManager` 的測試用方法 `simulateConnectionLoss`、`stopHeartbeat`；它的 N6 測試改用手動操作的原始 socket 當對手（真的斷線、真的沒有回應）
         - LanMatchTest 保留真實連線當端對端測試
     - 白名單刪掉 2 行；記錄 Session 測試改前改後的執行時間
-- [ ] **R3 時間來源注入**　規格：design §2.2、§4.7
-    - 純 C++ 的 `Ticker`／時鐘介面（現在時間、定時回呼）；`GameClock` 改成它的 Qt 實作，移出 `src/app`
-    - LocalSession、HostSession、RemoteSession 的 `GameClock`、`snapshotTimer`、`refreshTimer` 都改用注入的介面；測試用手動推進的假時鐘
-    - 白名單刪掉 6 行
+- [x] **R3 時間來源注入**　規格：design §2.1、§2.2、§4.7、G2、N4、E6
+    - `src/core/clock.h`：純 C++ 的 `Clock`（`now`、`createTimer`）與 `Timer`（`start`、`stop`、`isActive`）
+    - 新增 `src/platform`（`gomoku_platform`，只連結 QtCore）：`QtClock` 用 `QElapsedTimer`、`QTimer` 實作 `Clock`；守門測試新增 AR7
+    - `GameClock` 留在 `src/app`，改成純 C++：用注入的 `Clock`，`tick` signal 改成 `onTick` callback
+    - LocalSession、HostSession、RemoteSession 的建構子收 `Clock&`；`snapshotTimer`、`refreshTimer`、`sinceSnapshot` 都改用 `Clock`；MainWindow 擁有一個 `QtClock`
+    - `ai_arena` 的 `kTick` 改用 `GameClock::kTickInterval`
+    - 測試：
+        - `ManualClock`（`tests/app/manual_clock.h`）：`advance` 依時間順序同步觸發到期的 Timer
+        - GameClock：起點與每 50 ms 的 tick 是精確值（G2）
+        - LocalSession：倒數結束進入對局、AI 依 tick 行動、時間到結束並停止時鐘（G2、A1、W7）
+        - HostSession：定時快照的張數是精確值、tick 造成的狀態改變馬上送出（N4）
+        - RemoteSession：兩次快照之間依 Clock 推算能量條、對局中定時刷新、結束後停止（E6、§4.9）
+        - AR7；QtClock 用真的時間跑一個簡單測試
+    - 白名單刪掉 6 行，只剩「接受」
 - [ ] **R4 組裝層抽出**　規格：design §2.2
     - `SessionFactory` 負責建立 Local／Host／Remote Session，注入 Transport、時鐘與 AI seed；`MainWindow` 只管畫面
 - [ ] **R5 GameController 輸出埠**　規格：design §2.2、§4.6

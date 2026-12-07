@@ -4,23 +4,61 @@
 
 #include "app/game_clock.h"
 #include "app/local_session.h"
+#include "manual_clock.h"
 
-// ---- GameClock ----
+namespace {
+
+int countStones(const Board& board, Cell cell) {
+    int n = 0;
+    for (int y = 0; y < Board::kSize; ++y) {
+        for (int x = 0; x < Board::kSize; ++x) {
+            n += board.at({x, y}) == cell ? 1 : 0;
+        }
+    }
+    return n;
+}
+
+}  // namespace
+
+// ---- GameClock（design §4.7）：用 ManualClock 推進，時間是精確值 ----
 
 TEST(GameClockTest, G2_NowStartsFromGivenOrigin) {
-    GameClock clock;
+    ManualClock base;
+    base.advance(12345);  // Clock 的起點不重要
+    GameClock clock{base};
     EXPECT_FALSE(clock.isRunning());
     clock.start(-3000);
     EXPECT_TRUE(clock.isRunning());
-    const TimeMs now = clock.now();
-    EXPECT_GE(now, -3000);
-    EXPECT_LT(now, -2000);  // 不依賴精確時間，只確認起點正確
+    EXPECT_EQ(clock.now(), -3000);
+    base.advance(1200);
+    EXPECT_EQ(clock.now(), -1800);
     clock.stop();
     EXPECT_FALSE(clock.isRunning());
 }
 
-TEST(GameClockTest, T11_TickIntervalIs50Ms) {
+TEST(GameClockTest, T11_TicksEvery50Ms) {
     EXPECT_EQ(GameClock::kTickInterval, 50);
+    ManualClock base;
+    GameClock clock{base};
+    std::vector<TimeMs> ticks;
+    clock.onTick = [&](TimeMs now) { ticks.push_back(now); };
+    clock.start(-100);
+    base.advance(49);
+    EXPECT_TRUE(ticks.empty());
+    base.advance(151);
+    EXPECT_EQ(ticks, (std::vector<TimeMs>{-50, 0, 50, 100}));
+}
+
+TEST(GameClockTest, T11_StopEndsTicks) {
+    ManualClock base;
+    GameClock clock{base};
+    int ticks = 0;
+    clock.onTick = [&](TimeMs) { ++ticks; };
+    clock.start(0);
+    base.advance(100);
+    clock.stop();
+    base.advance(1000);
+    EXPECT_EQ(ticks, 2);
 }
 
 // ---- LocalSession ----
@@ -34,8 +72,18 @@ protected:
                          [this](PlayerId, RejectReason r, std::optional<Pos>) { rejections.push_back(r); });
     }
 
+    void bothConfirm() {
+        session.selectSkill(PlayerId::Black, SkillId::Dominate);
+        session.selectSkill(PlayerId::White, SkillId::Destroy);
+        session.confirmSkill(PlayerId::Black);
+        session.confirmSkill(PlayerId::White);
+    }
+
+    GameStatus status() const { return session.viewFor(PlayerId::Black).status; }
+
     MatchConfig config;
-    LocalSession session{config, PlayerId::Black};
+    ManualClock clock;
+    LocalSession session{config, PlayerId::Black, clock};
     int stateChangedCount = 0;
     int opponentReadyCount = 0;
     std::vector<RejectReason> rejections;
@@ -65,7 +113,7 @@ TEST_F(LocalSessionTest, G2_ClockStartsWhenCountdownBegins) {
     EXPECT_FALSE(session.clock().isRunning());
     session.confirmSkill(PlayerId::White);
     EXPECT_TRUE(session.clock().isRunning());
-    EXPECT_LT(session.clock().now(), 0);  // 從 −3000 起算
+    EXPECT_EQ(session.clock().now(), -config.countdown);  // 從 −3000 起算
     EXPECT_EQ(session.viewFor(PlayerId::Black).status, GameStatus::Countdown);
 }
 
@@ -107,4 +155,47 @@ TEST_F(LocalSessionTest, G4a_LeaveAbortsAndStopsClock) {
 TEST_F(LocalSessionTest, N9_AnswerRematchIsNoOpLocally) {
     session.answerRematch(true);
     EXPECT_EQ(session.viewFor(PlayerId::Black).status, GameStatus::SkillSelect);
+}
+
+// ---- 依時鐘推進的行為（R3 之前只能真的等 3 秒，沒有在 Session 層測過） ----
+
+TEST_F(LocalSessionTest, G2_CountdownEndsAndMatchStarts) {
+    bothConfirm();
+    clock.advance(config.countdown - GameClock::kTickInterval);
+    EXPECT_EQ(status(), GameStatus::Countdown);
+    clock.advance(GameClock::kTickInterval);  // 對局時間 = 0 的那次 tick
+    EXPECT_EQ(status(), GameStatus::Running);
+    EXPECT_EQ(session.viewFor(PlayerId::Black).now, 0);
+}
+
+TEST_F(LocalSessionTest, G2_RequestUsesClockTime) {
+    bothConfirm();
+    clock.advance(config.countdown + 1234);
+    session.request(PlaceAction{PlayerId::Black, {7, 7}});
+    EXPECT_EQ(session.viewFor(PlayerId::Black).board.at({7, 7}), Cell::Black);
+    EXPECT_EQ(session.viewFor(PlayerId::Black).self.lastPlaceTime, std::optional<TimeMs>(1234));
+}
+
+TEST_F(LocalSessionTest, W7_TimeLimitEndsMatchAndStopsClock) {
+    bothConfirm();
+    clock.advance(config.countdown + config.timeLimit - GameClock::kTickInterval);
+    EXPECT_EQ(status(), GameStatus::Running);
+    EXPECT_FALSE(session.viewFor(PlayerId::Black).overtime);
+    clock.advance(GameClock::kTickInterval);
+    EXPECT_TRUE(session.viewFor(PlayerId::Black).overtime);  // W10：雙方 0 分，時限那一刻進延長賽
+    EXPECT_EQ(status(), GameStatus::Running);
+    clock.advance(config.overtime);
+    EXPECT_EQ(status(), GameStatus::Draw);  // W10、W11：延長賽後仍同分，盤面分也相同
+    EXPECT_FALSE(session.clock().isRunning());
+    EXPECT_EQ(clock.activeTimerCount(), 0u);
+}
+
+TEST_F(LocalSessionTest, A1_AIActsOnClockTicks) {
+    session.attachAI(PlayerId::White, 7);
+    session.selectSkill(PlayerId::Black, SkillId::Dominate);
+    session.confirmSkill(PlayerId::Black);
+    clock.advance(config.countdown - GameClock::kTickInterval);
+    EXPECT_EQ(countStones(session.viewFor(PlayerId::Black).board, Cell::White), 0);  // G3：倒數中不能下
+    clock.advance(1000);
+    EXPECT_GE(countStones(session.viewFor(PlayerId::Black).board, Cell::White), 1);  // 對局開始後 AI 經由 tick 下子
 }

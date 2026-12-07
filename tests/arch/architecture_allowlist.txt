@@ -4,14 +4,6 @@
 # 修好一項就刪掉那一行；不要為了讓測試通過而新增違規。
 # 違規數 = 不是「接受」的行數，只能減少。
 
-# R3 時間來源注入：Session 自己開計時器；GameClock 屬於 Frameworks 圈
-src/app/host_session.h      QTimer                  R3
-src/app/remote_session.h    QTimer                  R3
-src/app/remote_session.h    QElapsedTimer           R3
-src/app/game_clock.h        QObject                 R3
-src/app/game_clock.h        QTimer                  R3
-src/app/game_clock.h        QElapsedTimer           R3
-
 # R5 GameController 輸出埠：Use Case 用 Qt signal 通知事件
 src/app/game_controller.h   QObject                 R5
 

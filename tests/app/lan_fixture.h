@@ -10,6 +10,7 @@
 #include "app/host_session.h"
 #include "app/remote_session.h"
 #include "net/network_manager.h"
+#include "platform/qt_clock.h"
 
 // 用 localhost 連起一組 HostSession（黑方）與 RemoteSession（白方）的整合測試骨架
 inline NetConfig fastLanConfig() {
@@ -67,8 +68,8 @@ protected:
         joinNet->join(QHostAddress::LocalHost, hostNet->serverPort());
         ASSERT_TRUE(waitUntil([&] { return hostNet->isConnected() && joinedColor.has_value(); }));
         joinNet->disconnect();
-        host = std::make_unique<HostSession>(config, std::move(hostNet), fastLanConfig().snapshotInterval);
-        joiner = std::make_unique<RemoteSession>(*joinedConfig, *joinedColor, std::move(joinNet));
+        host = std::make_unique<HostSession>(config, std::move(hostNet), fastLanConfig().snapshotInterval, clock);
+        joiner = std::make_unique<RemoteSession>(*joinedConfig, *joinedColor, std::move(joinNet), clock);
         hostLog.attach(*host);
         joinLog.attach(*joiner);
         ASSERT_TRUE(waitUntil([&] { return joinerStatus() == GameStatus::SkillSelect; }));
@@ -86,6 +87,7 @@ protected:
     }
 
     MatchConfig config;
+    QtClock clock;  // 端對端測試用真的時間；必須比 Session 活得久
     std::unique_ptr<HostSession> host;
     std::unique_ptr<RemoteSession> joiner;
     SessionLog hostLog;

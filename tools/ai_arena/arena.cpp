@@ -8,6 +8,7 @@
 #include <random>
 #include <utility>
 
+#include "app/game_clock.h"
 #include "app/game_controller.h"
 #include "baseline_ai.h"
 #include "core/ai_engine.h"
@@ -17,7 +18,7 @@
 
 namespace {
 
-constexpr TimeMs kTick = 50;                    // 和 GameClock 相同（design §4.7）
+constexpr TimeMs kTick = GameClock::kTickInterval;  // 和正式程式相同（design §4.7）
 constexpr TimeMs kMatchLimit = 30 * 60 * 1000;  // spec §11：每場模擬時間上限 30 分鐘
 constexpr double kZ95 = 1.96;
 

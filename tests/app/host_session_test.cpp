@@ -4,15 +4,17 @@
 #include <optional>
 #include <vector>
 
-#include "../qt_wait.h"
+#include "app/game_clock.h"
 #include "app/host_session.h"
 #include "fake_transport.h"
+#include "manual_clock.h"
 
 namespace {
 
 constexpr TimeMs kSnapshotInterval = 200;  // NetConfig 的預設值（N4）
 
-// 主機端用真的 HostSession；加入方用 FakeTransport 直接收發訊息，不開 socket（design §4.9）
+// 主機端用真的 HostSession；加入方用 FakeTransport 直接收發訊息，不開 socket（design §4.9）；
+// 時間用 ManualClock 推進，不必等待（design §4.7）
 class HostSessionTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -22,7 +24,7 @@ protected:
         config.maxEnergy = 10;
         auto transport = std::make_unique<FakeTransport>();
         joiner = transport.get();
-        session = std::make_unique<HostSession>(config, std::move(transport), kSnapshotInterval);
+        session = std::make_unique<HostSession>(config, std::move(transport), kSnapshotInterval, clock);
         QObject::connect(session.get(), &GameSession::opponentReady, [this] { ++opponentReadyCount; });
         QObject::connect(session.get(), &GameSession::opponentLeft, [this] { ++opponentLeftCount; });
         QObject::connect(session.get(), &GameSession::connectionLost, [this] { ++connectionLostCount; });
@@ -38,18 +40,20 @@ protected:
         return snapshot ? std::optional<PlayerView>(snapshot->view) : std::nullopt;
     }
 
-    // 倒數為 0，進入對局要等 GameClock 的第一次 tick（真的時間，R3 之後改成手動推進）
+    // 倒數為 0：GameClock 的第一次 tick 就進入對局
     void startMatch() {
         session->selectSkill(PlayerId::Black, SkillId::Dominate);
         session->confirmSkill(PlayerId::Black);
         joiner->receive(SelectSkillMessage{SkillId::Destroy});
         joiner->receive(ConfirmSkillMessage{});
-        ASSERT_TRUE(waitUntil([&] { return lastSnapshot() && lastSnapshot()->status == GameStatus::Running; }));
+        clock.advance(GameClock::kTickInterval);
+        ASSERT_EQ(lastSnapshot()->status, GameStatus::Running);
     }
 
     GameStatus status() const { return session->viewFor(PlayerId::Black).status; }
 
     MatchConfig config;
+    ManualClock clock;  // 必須比 session 活得久，所以宣告在前面
     FakeTransport* joiner = nullptr;  // 由 session 擁有
     std::unique_ptr<HostSession> session;
     int opponentReadyCount = 0;
@@ -140,15 +144,18 @@ TEST_F(HostSessionTest, N4_SnapshotHidesHostPrivateState) {
     EXPECT_EQ(lastSnapshot()->self.energy, config.startEnergy);  // 是加入方自己的能量，不是主機的
 }
 
-// 定時快照依賴真的 QTimer，R3（時間來源注入）之後改成手動推進
 TEST_F(HostSessionTest, N4_PeriodicSnapshotsEvery200Ms) {
-    startMatch();
-    processEventsFor(50);
+    startMatch();  // 對局時間 0（ManualClock 50）
     const std::size_t before = receivedOf<SnapshotMessage>().size();
-    processEventsFor(1000);
-    const std::size_t count = receivedOf<SnapshotMessage>().size() - before;
-    EXPECT_GE(count, 3u);
-    EXPECT_LE(count, 7u);  // 不是每 50 ms 的 tick 都送
+    clock.advance(1000);
+    // 200、400、600、800、1000：剛好 5 張；每 50 ms 的 tick 不會各送一張
+    EXPECT_EQ(receivedOf<SnapshotMessage>().size() - before, 5u);
+}
+
+TEST_F(HostSessionTest, N4_NoPeriodicSnapshotsOutsideMatch) {
+    const std::size_t before = receivedOf<SnapshotMessage>().size();
+    clock.advance(1000);  // 技能選擇階段
+    EXPECT_EQ(receivedOf<SnapshotMessage>().size(), before);
 }
 
 TEST_F(HostSessionTest, U11_LinesClearedSentToJoiner) {
@@ -169,8 +176,9 @@ TEST_F(HostSessionTest, N4_StatusChangeInTickIsSentImmediately) {
     session->confirmSkill(PlayerId::Black);
     joiner->receive(SelectSkillMessage{SkillId::Destroy});
     joiner->receive(ConfirmSkillMessage{});
-    // 倒數為 0：第一次 tick 就進入對局，不必等定時快照
-    ASSERT_TRUE(waitUntil([&] { return lastSnapshot() && lastSnapshot()->status == GameStatus::Running; }, 150));
+    // 倒數為 0：第一次 tick（50 ms）就進入對局，不必等 200 ms 的定時快照
+    clock.advance(GameClock::kTickInterval);
+    EXPECT_EQ(lastSnapshot()->status, GameStatus::Running);
 }
 
 // ---- 連線結束（原本要靠 NetworkManager 的測試後門製造） ----

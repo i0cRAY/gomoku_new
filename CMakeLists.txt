@@ -34,6 +34,13 @@ add_library(gomoku_net STATIC
 set_target_properties(gomoku_net PROPERTIES AUTOMOC ON)
 target_link_libraries(gomoku_net PUBLIC gomoku_core Qt6::Core Qt6::Network)
 
+# 平台：core 介面的 Qt 實作（QtClock），只連結 QtCore，不依賴 app、net、ui（design §2.1）
+add_library(gomoku_platform STATIC
+    src/platform/qt_clock.h
+    src/platform/qt_clock.cpp
+)
+target_link_libraries(gomoku_platform PUBLIC gomoku_core Qt6::Core)
+
 # 控制層：QtCore，不得依賴 QtWidgets
 add_library(gomoku_app STATIC
     src/app/game_controller.h
@@ -73,7 +80,7 @@ add_library(gomoku_ui STATIC
     resources/silence.qrc
 )
 set_target_properties(gomoku_ui PROPERTIES AUTOMOC ON AUTORCC ON)
-target_link_libraries(gomoku_ui PUBLIC gomoku_app Qt6::Widgets Qt6::Multimedia)
+target_link_libraries(gomoku_ui PUBLIC gomoku_app gomoku_platform Qt6::Widgets Qt6::Multimedia)
 
 # 主程式
 add_executable(gomoku
@@ -142,8 +149,9 @@ if(BUILD_TESTING)
         tests/app/host_session_test.cpp
         tests/app/remote_session_test.cpp
         tests/app/lan_match_test.cpp
+        tests/platform/qt_clock_test.cpp
     )
-    target_link_libraries(app_tests PRIVATE gomoku_app GTest::gtest)
+    target_link_libraries(app_tests PRIVATE gomoku_app gomoku_platform GTest::gtest)
     gtest_discover_tests(app_tests)
 
     add_executable(net_tests

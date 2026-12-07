@@ -1,14 +1,12 @@
 #pragma once
 
-#include <QElapsedTimer>
-#include <QTimer>
-
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 
 #include "app/game_session.h"
+#include "core/clock.h"
 #include "core/config.h"
 #include "core/transport.h"
 
@@ -19,8 +17,9 @@ class RemoteSession : public GameSession {
 public:
     static constexpr std::size_t kMaxPendingRequests = 64;  // 記住多少個還沒被拒絕的請求位置（P6 提示用）
 
-    // network 必須已經握手完成；config 與 me 來自 welcome（N7）
-    RemoteSession(MatchConfig, PlayerId me, std::unique_ptr<Transport> network, QObject* parent = nullptr);
+    // network 必須已經握手完成；config 與 me 來自 welcome（N7）；clock 必須比 RemoteSession 活得久（design §4.7）
+    RemoteSession(MatchConfig, PlayerId me, std::unique_ptr<Transport> network, Clock& clock,
+                  QObject* parent = nullptr);
 
     void selectSkill(PlayerId, SkillId) override;
     void confirmSkill(PlayerId) override;
@@ -43,8 +42,9 @@ private:
     PlayerId me;
     std::unique_ptr<Transport> network;
     PlayerView latest;
-    QElapsedTimer sinceSnapshot;
-    QTimer refreshTimer;  // 對局中定時發 stateChanged，讓畫面跟著 extrapolate 更新
+    Clock& clock;
+    TimeMs lastSnapshotAt = 0;            // 收到最近一次快照時 Clock 的時間
+    std::unique_ptr<Timer> refreshTimer;  // 對局中定時發 stateChanged，讓畫面跟著 extrapolate 更新
     std::uint32_t nextSeq = 1;
     std::map<std::uint32_t, std::optional<Pos>> pendingRequests;  // seq → 下子或技能的目標格
     bool outgoingInvite = false;  // N9

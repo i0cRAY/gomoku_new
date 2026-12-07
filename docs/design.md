@@ -71,13 +71,16 @@ flowchart TD
 |邏輯層 + 資料層|`src/core`|C++ 標準函式庫|**任何 Qt**、系統時間、亂數裝置|
 |網路|`src/net`|`src/core`、QtCore、QtNetwork|QtWidgets|
 |控制層|`src/app`|`src/core`、`src/net`、QtCore|QtWidgets|
+|平台|`src/platform`|`src/core`、QtCore|`src/app`、`src/net`、`src/ui`、QtWidgets|
 |介面層|`src/ui`|以上全部、QtWidgets|—|
 
 原本的架構圖把 NetworkManager 畫在邏輯層。因為它需要 QtNetwork，實作上獨立放在 `src/net`，好讓 `src/core` 維持完全不依賴 Qt。
 
 這樣分層的好處：`src/core` 是純 C++，時間和亂數都從外部傳入，所以測試完全可以重現，也不需要開視窗。
 
-QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net` 沒有連結 `Qt6::Widgets`，include 了也編譯不過。
+`src/platform`（`gomoku_platform`）放 core 介面的 Qt 實作，例如 `QtClock`（§4.7）；正式程式由 `src/ui` 組裝時建立，測試可以單獨連結它而不必帶進 QtWidgets。
+
+QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku_platform` 沒有連結 `Qt6::Widgets`，include 了也編譯不過。
 
 ### 2.2 Clean Architecture 對照與已知違規
 
@@ -88,7 +91,7 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net` 沒有連
 |Entities|Board、RuleChecker、EnergyManager、SkillSystem、ZoneMap、AIEngine、PlayerState、PlayerView、設定|`src/core`|
 |Use Cases|GameController|`src/app`|
 |Interface Adapters|LocalSession、HostSession、RemoteSession、protocol、HudModel、MenuModel、BoardInput、BoardGeometry|`src/app`、`src/net`、`src/ui`|
-|Frameworks & Drivers|Qt 畫面元件、NetworkManager、GameClock|`src/ui`、`src/net`、`src/app`|
+|Frameworks & Drivers|Qt 畫面元件、NetworkManager、QtClock|`src/ui`、`src/net`、`src/platform`|
 
 §2.1 只禁止 `src/app` 依賴 QtWidgets。依 Clean Architecture，`src/app`（Use Cases 與 Adapters）也不該直接依賴 Qt 和具體的網路實作，這一條是目標，現有的違規列在白名單裡，由 Phase 8 逐項移除。
 
@@ -101,16 +104,15 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net` 沒有連
 |AR3|`src/net` 不得 include `app/`、`ui/`|
 |AR4|`src/app` 不得 include `ui/`|
 |AR5|`src/app` 不得 include Qt（`<Q…>`）或 `net/`（Clean Architecture 目標）|
+|AR7|`src/platform` 不得 include `app/`、`net/`、`ui/`|
 |AR6|違規必須和白名單 `tests/arch/architecture_allowlist.txt` 完全一致：白名單以外的違規失敗；白名單裡已經不存在的違規也失敗，要把那一行刪掉|
 
 白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
 
-目前的違規（2026-12，R2 之後共 7 項，另有 1 項接受）：
+目前的違規（2026-12，R3 之後共 1 項，另有 1 項接受）：
 
 |檔案|include|原因|預計|
 |---|---|---|---|
-|`app/host_session.h`、`app/remote_session.h`|`QTimer`、`QElapsedTimer`|Session 自己開計時器|R3 Ticker 注入|
-|`app/game_clock.h`|`QObject`、`QTimer`、`QElapsedTimer`|GameClock 是 Frameworks 圈的元件，放在 `src/app`|R3|
 |`app/game_controller.h`|`QObject`|Use Case 用 Qt signal 通知事件|R5 GameEvents 介面|
 |`app/game_session.h`|`QObject`|UI 用 Qt signal 接收 Session 的通知|接受|
 
@@ -419,20 +421,41 @@ signals:
 - `HostSession`（`src/app/host_session.h`）：區網主機端，繼承 `LocalSession`，另外持有握手完成的 NetworkManager。主機為黑方、加入方為白方。加入方的 `select_skill`／`confirm_skill`／`request` 都進同一個 GameController（`request` 的 `player` 一律改成白方，N2），被拒絕時回 `reject`（帶原本的 `seq`）。快照：GameController 發 `stateChanged` 時送出 `viewFor(白方)`，但 tick 造成的 `stateChanged` 不送，改由每 `NetConfig::snapshotInterval`（200 ms）的定時快照負責；tick 中對局狀態改變（倒數結束、時間到）時立刻送（N4）。`linesCleared` 照轉；主機確定技能時送 `opponent_ready`。再來一局：結束後雙方都送出 `rematch` 才重開（G4）；對局中的邀請同一時間只有一個，雙方同時邀請視為彼此同意（N9）。收到 `leave` 或斷線時中止本局，發 `opponentLeft` 或 `connectionLost`。
 - `RemoteSession`（`src/app/remote_session.h`）：區網加入方用。只保存最近一次快照的 PlayerView，`request` 轉成網路訊息（附遞增的 `seq`，並記住目標格，收到 `reject` 時用來給 P6 提示），不做任何判定。`viewFor` 只能取自己的顏色，所以不支援 M1a。兩次快照之間由 `extrapolate` 依本機經過的時間往前推（見 §4.9）。
 
-### 4.7 GameClock（`src/app/game_clock.h`）
+### 4.7 時間來源：Clock 與 GameClock（R3）
 
 ```cpp
-class GameClock : public QObject {
-    Q_OBJECT
+// src/core/clock.h：純 C++。Session 只依賴它，正式程式用 QtClock（src/platform），測試用 ManualClock
+class Timer {
 public:
-    void start(TimeMs startAt);  // 從 startAt 起算（倒數開始時傳 −3000，spec G2）；用 QElapsedTimer 記錄起點，用 QTimer 每 50 ms 發一次 tick
+    virtual ~Timer() = default;
+    virtual void start() = 0;           // 從現在起每 interval 呼叫一次 callback
+    virtual void stop() = 0;
+    virtual bool isActive() const = 0;
+};
+
+class Clock {
+public:
+    virtual ~Clock() = default;
+    virtual TimeMs now() const = 0;     // 單調遞增的毫秒數，起點不重要，只拿來算差值
+    virtual std::unique_ptr<Timer> createTimer(TimeMs interval, std::function<void()> callback) = 0;
+};
+
+// src/app/game_clock.h：純 C++，把 Clock 的時間換成對局時間
+class GameClock {
+public:
+    static constexpr TimeMs kTickInterval = 50;
+    explicit GameClock(Clock&);
+    void start(TimeMs startAt);   // 從 startAt 起算（倒數開始時傳 −3000，spec G2），之後每 50 ms 呼叫 onTick
+    void stop();
+    bool isRunning() const;
     TimeMs now() const;
-signals:
-    void tick(TimeMs now);
+    std::function<void(TimeMs now)> onTick;
 };
 ```
 
-測試時不使用 GameClock，直接呼叫 `controller.tick(t)` 和 `submit(a, t)`，自己指定時間。
+- **QtClock**（`src/platform/qt_clock.h`）：`now()` 用 `QElapsedTimer`，`createTimer` 包一個 `QTimer`。整個程式共用一個，由 MainWindow 擁有。
+- **Session**：LocalSession、HostSession、RemoteSession 的建構子收 `Clock&`（必須比 Session 活得久）。LocalSession 用它建立 GameClock；HostSession 用它建立定時快照的 Timer（N4）；RemoteSession 用 `now()` 記錄收到快照的時間、用 Timer 定時刷新畫面（§4.9 的推算）。
+- **測試**：Session 的測試用 `tests/app/manual_clock.h`：`advance(ms)` 依時間順序同步觸發這段時間內所有到期的 Timer，不必等待，結果是精確值。GameController 的測試照舊直接以指定的時間呼叫 `tick(t)` 和 `submit(a, t)`。`ai_arena` 不用 Clock，自己以 `GameClock::kTickInterval` 推進時間。
 
 ### 4.8 AIEngine（`src/core/ai_engine.h`）— spec A1–A20
 
@@ -699,6 +722,7 @@ gomoku-rt/
 │  ├─ core/        # 純 C++，編成 gomoku_core 靜態函式庫
 │  ├─ net/         # QtNetwork，編成 gomoku_net
 │  ├─ app/         # QtCore，編成 gomoku_app
+│  ├─ platform/    # core 介面的 Qt 實作（QtClock），編成 gomoku_platform
 │  ├─ ui/          # QtWidgets
 │  └─ main.cpp
 ├─ tests/

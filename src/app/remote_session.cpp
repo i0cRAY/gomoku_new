@@ -26,22 +26,21 @@ std::optional<Pos> targetOf(const Action& action) {
 
 }  // namespace
 
-RemoteSession::RemoteSession(MatchConfig config, PlayerId me, std::unique_ptr<Transport> network,
+RemoteSession::RemoteSession(MatchConfig config, PlayerId me, std::unique_ptr<Transport> network, Clock& clock,
                              QObject* parent)
-    : GameSession(parent), config(config), me(me), network(std::move(network)) {
+    : GameSession(parent), config(config), me(me), network(std::move(network)), clock(clock) {
     // 收到第一張快照之前先顯示技能選擇
     latest.me = me;
     latest.mode = config.mode;
     latest.targetScore = config.targetScore;
     latest.timeRemaining = config.timeLimit;
-    sinceSnapshot.start();
+    lastSnapshotAt = clock.now();
 
     this->network->onMessage = [this](const Message& m) { onMessage(m); };
     this->network->onOpponentLeft = [this] { onConnectionEnded(true); };
     this->network->onDisconnected = [this] { onConnectionEnded(false); };
 
-    refreshTimer.setInterval(static_cast<int>(GameClock::kTickInterval));
-    connect(&refreshTimer, &QTimer::timeout, this, &GameSession::stateChanged);
+    refreshTimer = clock.createTimer(GameClock::kTickInterval, [this] { emit stateChanged(); });
 }
 
 PlayerView RemoteSession::extrapolate(const PlayerView& view, TimeMs elapsed, const MatchConfig& config) {
@@ -96,7 +95,7 @@ void RemoteSession::request(const Action& action) {
 }
 
 PlayerView RemoteSession::viewFor(PlayerId) const {
-    return extrapolate(latest, sinceSnapshot.elapsed(), config);
+    return extrapolate(latest, clock.now() - lastSnapshotAt, config);
 }
 
 void RemoteSession::requestRematch() {
@@ -118,7 +117,7 @@ void RemoteSession::answerRematch(bool accept) {
 
 void RemoteSession::leave() {
     network->sendLeave();  // N8
-    refreshTimer.stop();
+    refreshTimer->stop();
     if (!isOver(latest.status)) {
         latest.status = GameStatus::Aborted;
     }
@@ -159,15 +158,15 @@ void RemoteSession::onSnapshot(const PlayerView& view) {
     const GameStatus before = latest.status;
     latest = view;
     latest.me = me;
-    sinceSnapshot.restart();
+    lastSnapshotAt = clock.now();
     if (view.status != before && (view.status == GameStatus::SkillSelect || isOver(view.status))) {
         outgoingInvite = false;
         incomingInvite = false;
     }
     if (isInMatch(view.status)) {
-        refreshTimer.start();
+        refreshTimer->start();
     } else {
-        refreshTimer.stop();
+        refreshTimer->stop();
     }
     emit stateChanged();
     if (isOver(view.status) && !isOver(before)) {
@@ -176,7 +175,7 @@ void RemoteSession::onSnapshot(const PlayerView& view) {
 }
 
 void RemoteSession::onConnectionEnded(bool opponentLeft) {
-    refreshTimer.stop();
+    refreshTimer->stop();
     outgoingInvite = false;
     incomingInvite = false;
     if (!isOver(latest.status)) {
