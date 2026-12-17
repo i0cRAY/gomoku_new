@@ -381,8 +381,17 @@
         - 沒有聽眾時 submit、tick、restart 正常；結束時先 stateChanged 再 gameOver（§4.6）
         - LocalSession 把五種事件轉成 signal，只有對手的 skillConfirmed 變成 opponentReady
     - 白名單刪掉 1 行，只剩「接受」；更新 design §2.2、§4.6；打 tag `arch-r5`
-- [ ] **R6 邊界 DTO**（細節到時候提案）　規格：design §2.2、N5
-    - `PlayerView` 改帶邊界專用的資料結構，不直接帶 `Board`、`PlayerState`；會改封包格式，要先提案修改 spec 的網路協定版本號
+- [x] **R6 邊界 DTO**　規格：design §2.2、§4.6、§4.9、E5、N4、N5
+    - `PlayerView::self` 從 `PlayerState` 改成 `SelfView`（energy、regenProgress、skill、dominateCharges、destroyUsed），由 `viewFor` 逐欄填入；拿掉 `lastPlaceTime`（改用 `placeCooldownRemaining`）與 `score`（與 `scores` 重複）。`Board` 保留（只有公開資訊的值物件，接受）
+    - `isPlaceReady(view)` 改看 `placeCooldownRemaining`
+    - 快照的 `self` 只有上面五個欄位；`kProtocolVersion` 改為 2（spec N5）
+    - 守門測試新增 AR10：`core/player_view.h` 不得 include `core/player_state.h`
+    - 測試：
+        - 原本斷言 `self.lastPlaceTime` 的測試改斷言 `placeCooldownRemaining`
+        - viewFor 填入 SelfView 五個欄位、技能選擇階段顯示自己的選擇（E5、S1）
+        - 快照 JSON 的 `self` 剛好只有五個 key（N4、E5）；版本號是 2（N5）
+        - AR10 用假的檔案內容測
+    - 打 tag `arch-r6`
 
 ---
 

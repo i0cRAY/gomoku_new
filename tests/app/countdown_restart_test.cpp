@@ -146,7 +146,7 @@ TEST_F(CountdownRestartTest, G4_S4_NewMatchStartsFresh) {
     EXPECT_EQ(view.status, GameStatus::Running);
     EXPECT_EQ(view.now, 0);
     EXPECT_EQ(view.self.energy, 3);  // §4：再來一局也回到 3 格
-    EXPECT_EQ(view.self.lastPlaceTime, std::nullopt);
+    EXPECT_EQ(view.placeCooldownRemaining, 0);  // 新的一局沒有下子間隔
     EXPECT_TRUE(game.submit(PlaceAction{PlayerId::Black, {0, 0}}, 0).accepted);  // 舊棋子已清除
 }
 

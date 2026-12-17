@@ -5,17 +5,26 @@
 #include <vector>
 
 #include "core/board.h"
-#include "core/player_state.h"
 #include "core/types.h"
 
-// 某位玩家看得到的資訊（spec E5）。沒有任何對手 PlayerState 的欄位。
+// 自己的狀態裡公開給自己的部分（spec E5，R6）。由 GameController::viewFor 逐欄填入，
+// PlayerState 新增的欄位不會自動流到 UI、AI、封包
+struct SelfView {
+    int energy = 0;                     // E1
+    TimeMs regenProgress = 0;           // E2–E4（AI 推算下一格能量的時間）
+    SkillId skill = SkillId::Dominate;  // S1
+    int dominateCharges = 0;            // SZ1–SZ2
+    bool destroyUsed = false;           // SX3
+};
+
+// 某位玩家看得到的資訊（spec E5）。沒有任何對手 PlayerState 的欄位，自己的狀態也只帶 SelfView。
 // 放在 core 而不是 app，因為 src/net 也要用它，而 net 不能依賴 app。
 struct PlayerView {
     PlayerId me = PlayerId::Black;
     Board board;                                    // 公開
     GameStatus status = GameStatus::SkillSelect;
     TimeMs now = 0;
-    PlayerState self;                               // 只有自己的狀態
+    SelfView self;                                  // 只有自己的狀態（R6）
     TimeMs placeCooldownRemaining = 0;              // 自己的下子間隔剩餘毫秒，0 表示已過（P1-6、P4）
     double nextEnergyRatio = 0.0;                   // spec E6，下一格的累積比例 0.0–1.0
     std::optional<SkillId> opponentSkillRevealed;   // 對手第一次用技能後才有值，只有名稱（spec S1）

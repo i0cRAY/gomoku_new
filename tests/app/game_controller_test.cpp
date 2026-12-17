@@ -174,7 +174,7 @@ TEST_F(GameControllerTest, P2_AcceptedPlacementUpdatesState) {
     const PlayerView view = controller.viewFor(PlayerId::Black);
     EXPECT_EQ(view.board.at({3, 4}), Cell::Black);
     EXPECT_EQ(view.self.energy, 0);
-    EXPECT_EQ(view.self.lastPlaceTime, std::optional<TimeMs>(0));
+    EXPECT_EQ(view.placeCooldownRemaining, config.placeCooldown);
 }
 
 TEST_F(GameControllerTest, P3_RejectedRequestChangesNothing) {
@@ -182,12 +182,12 @@ TEST_F(GameControllerTest, P3_RejectedRequestChangesNothing) {
     ASSERT_TRUE(controller.submit(black(0, 0), 0).accepted);
     const int changesBefore = stateChangedCount;
     controller.tick(1500);
-    const PlayerState before = controller.viewFor(PlayerId::Black).self;
+    const PlayerView before = controller.viewFor(PlayerId::Black);
 
     EXPECT_EQ(reasonOf(black(1, 0), 1500), RejectReason::NoEnergy);
-    const PlayerState after = controller.viewFor(PlayerId::Black).self;
-    EXPECT_EQ(after.energy, before.energy);
-    EXPECT_EQ(after.lastPlaceTime, before.lastPlaceTime);  // 沒有重設下子間隔
+    const PlayerView after = controller.viewFor(PlayerId::Black);
+    EXPECT_EQ(after.self.energy, before.self.energy);
+    EXPECT_EQ(after.placeCooldownRemaining, before.placeCooldownRemaining);  // 沒有重設下子間隔
     EXPECT_TRUE(controller.viewFor(PlayerId::Black).board.isEmpty({1, 0}));
     EXPECT_EQ(stateChangedCount, changesBefore + 1);  // 只有 tick 那一次
 }
@@ -497,4 +497,33 @@ TEST(GameEventsTest, R5_EventOrderStateBeforeGameOver) {
     ASSERT_TRUE(game.submit(black(4, 0), 4000).accepted);  // 連五達分（W1、W8）
     const std::vector<std::string> expected{"linesCleared", "stateChanged", "gameOver"};
     EXPECT_EQ(events.order, expected);  // §4.6 步驟 3、4：先消除，再 stateChanged，最後 gameOver
+}
+
+// ---- R6：PlayerView::self 是 SelfView，由 viewFor 逐欄填入（E5） ----
+
+TEST(SelfViewTest, R6_ViewForCopiesOwnPublicFields) {
+    MatchConfig match;
+    match.regenInterval = 2000;
+    RecordingEvents events;
+    GameController game{match, &events};
+    game.selectSkill(PlayerId::Black, SkillId::Dominate);
+    game.selectSkill(PlayerId::White, SkillId::Destroy);
+    EXPECT_EQ(game.viewFor(PlayerId::Black).self.skill, SkillId::Dominate);  // S1：選擇階段只看到自己的選擇
+    EXPECT_EQ(game.viewFor(PlayerId::White).self.skill, SkillId::Destroy);
+    game.confirmSkill(PlayerId::Black);
+    game.confirmSkill(PlayerId::White);
+    game.tick(0);
+
+    ASSERT_TRUE(game.submit(SkillAction{PlayerId::Black, SkillId::Dominate, std::nullopt}, 700).accepted);
+    ASSERT_TRUE(game.submit(SkillAction{PlayerId::White, SkillId::Destroy, Pos{7, 7}}, 700).accepted);
+    const PlayerView black = game.viewFor(PlayerId::Black);
+    EXPECT_EQ(black.self.energy, match.startEnergy - match.skill.costOf(SkillId::Dominate));
+    EXPECT_EQ(black.self.regenProgress, 700);
+    EXPECT_EQ(black.self.skill, SkillId::Dominate);
+    EXPECT_EQ(black.self.dominateCharges, match.skill.dominateStones);  // SZ1
+    EXPECT_FALSE(black.self.destroyUsed);
+    const PlayerView white = game.viewFor(PlayerId::White);
+    EXPECT_EQ(white.self.skill, SkillId::Destroy);
+    EXPECT_TRUE(white.self.destroyUsed);
+    EXPECT_EQ(white.self.dominateCharges, 0);
 }

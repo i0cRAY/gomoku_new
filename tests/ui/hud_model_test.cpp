@@ -56,16 +56,15 @@ TEST(HudModelTest, E6_FullEnergyFillsAllWithoutPartial) {
 
 TEST(HudModelTest, U2_PlaceReadyWhenNoPreviousPlacement) {
     PlayerView v = viewWith(1, 0.0);
-    EXPECT_TRUE(isPlaceReady(v, 1000));
+    EXPECT_TRUE(isPlaceReady(v));
 }
 
 TEST(HudModelTest, U2_PlaceNotReadyWithinInterval) {
     PlayerView v = viewWith(1, 0.0);
-    v.self.lastPlaceTime = 5000;
-    v.now = 5999;
-    EXPECT_FALSE(isPlaceReady(v, 1000));
-    v.now = 6000;
-    EXPECT_TRUE(isPlaceReady(v, 1000));
+    v.placeCooldownRemaining = 1;
+    EXPECT_FALSE(isPlaceReady(v));
+    v.placeCooldownRemaining = 0;
+    EXPECT_TRUE(isPlaceReady(v));
 }
 
 // ---- U2、U5：文字 ----

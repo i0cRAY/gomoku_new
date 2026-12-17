@@ -106,17 +106,22 @@ PlayerView GameController::viewFor(PlayerId player) const {
     view.board = board;
     view.status = status;
     view.now = lastTime;
-    view.self = state(player);
+    const PlayerState& own = state(player);
+    view.self.energy = own.energy;  // R6：只填公開給自己的欄位（E5）
+    view.self.regenProgress = own.regenProgress;
+    view.self.skill = own.skill;
+    view.self.dominateCharges = own.dominateCharges;
+    view.self.destroyUsed = own.destroyUsed;
     if (status == GameStatus::SkillSelect && selectedSkill[indexOf(player)]) {
         view.self.skill = *selectedSkill[indexOf(player)];  // 只有自己的選擇（S1）
     }
     if (skillRevealed[indexOf(opponent(player))]) {
         view.opponentSkillRevealed = state(opponent(player)).skill;
     }
-    if (view.self.lastPlaceTime) {
-        view.placeCooldownRemaining = std::max<TimeMs>(0, config.placeCooldown - (lastTime - *view.self.lastPlaceTime));
+    if (own.lastPlaceTime) {
+        view.placeCooldownRemaining = std::max<TimeMs>(0, config.placeCooldown - (lastTime - *own.lastPlaceTime));
     }
-    view.nextEnergyRatio = energy.nextEnergyRatio(view.self);
+    view.nextEnergyRatio = energy.nextEnergyRatio(own);
     view.countdownRemaining = status == GameStatus::Countdown ? std::max<TimeMs>(0, -lastTime) : 0;
     view.scores = scores();
     view.mode = config.mode;

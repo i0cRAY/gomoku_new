@@ -173,7 +173,9 @@ TEST_F(LocalSessionTest, G2_RequestUsesClockTime) {
     clock.advance(config.countdown + 1234);
     session.request(PlaceAction{PlayerId::Black, {7, 7}});
     EXPECT_EQ(session.viewFor(PlayerId::Black).board.at({7, 7}), Cell::Black);
-    EXPECT_EQ(session.viewFor(PlayerId::Black).self.lastPlaceTime, std::optional<TimeMs>(1234));
+    const PlayerView view = session.viewFor(PlayerId::Black);
+    EXPECT_EQ(view.now, 1234);
+    EXPECT_EQ(view.placeCooldownRemaining, config.placeCooldown);  // 下子時間就是 1234
 }
 
 TEST_F(LocalSessionTest, W7_TimeLimitEndsMatchAndStopsClock) {

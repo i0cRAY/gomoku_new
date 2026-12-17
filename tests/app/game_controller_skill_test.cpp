@@ -187,7 +187,7 @@ TEST_F(SkillFlowTest, S5_SkillKeepsPlaceInterval) {
     start(SkillId::Dominate, SkillId::Bomb);
     ASSERT_TRUE(controller.submit(PlaceAction{PlayerId::Black, {0, 0}}, 8000).accepted);  // 能量 5 → 4
     ASSERT_TRUE(controller.submit(useSkill(PlayerId::Black, SkillId::Dominate), 8000).accepted);  // 剛下完子也能用
-    EXPECT_EQ(controller.viewFor(PlayerId::Black).self.lastPlaceTime, std::optional<TimeMs>(8000));
+    EXPECT_EQ(controller.viewFor(PlayerId::Black).placeCooldownRemaining, config.placeCooldown);  // 用技能不重設間隔
     EXPECT_EQ(controller.submit(PlaceAction{PlayerId::Black, {1, 0}}, 8499).reason, RejectReason::PlaceCooldown);
 }
 

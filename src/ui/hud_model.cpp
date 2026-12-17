@@ -27,8 +27,8 @@ std::vector<double> energySegments(const PlayerView& view, int maxEnergy) {
     return segments;
 }
 
-bool isPlaceReady(const PlayerView& view, TimeMs placeCooldown) {
-    return !view.self.lastPlaceTime || view.now - *view.self.lastPlaceTime >= placeCooldown;
+bool isPlaceReady(const PlayerView& view) {
+    return view.placeCooldownRemaining <= 0;
 }
 
 bool isSkillAvailable(const PlayerView& view, const SkillConfig& config) {

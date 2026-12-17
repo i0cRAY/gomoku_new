@@ -52,14 +52,12 @@ void expectSameBoard(const Board& a, const Board& b) {
             EXPECT_EQ(a.at({x, y}), b.at({x, y})) << "(" << x << ", " << y << ")";
 }
 
-void expectSameState(const PlayerState& a, const PlayerState& b) {
+void expectSameState(const SelfView& a, const SelfView& b) {
     EXPECT_EQ(a.energy, b.energy);
     EXPECT_EQ(a.regenProgress, b.regenProgress);
-    EXPECT_EQ(a.lastPlaceTime, b.lastPlaceTime);
     EXPECT_EQ(a.skill, b.skill);
     EXPECT_EQ(a.dominateCharges, b.dominateCharges);
     EXPECT_EQ(a.destroyUsed, b.destroyUsed);
-    EXPECT_EQ(a.score, b.score);
 }
 
 void expectSameView(const PlayerView& a, const PlayerView& b) {
@@ -124,11 +122,9 @@ PlayerView fullView() {
     v.now = 123456;
     v.self.energy = 7;
     v.self.regenProgress = 1500;
-    v.self.lastPlaceTime = 120000;
     v.self.skill = SkillId::Destroy;
     v.self.dominateCharges = 4;
     v.self.destroyUsed = true;
-    v.self.score = 11;
     v.placeCooldownRemaining = 250;
     v.nextEnergyRatio = 0.75;
     v.opponentSkillRevealed = SkillId::Dominate;
@@ -183,8 +179,8 @@ TEST(ProtocolTest, T19_DecodeAcceptsLineWithoutNewline) {
 
 // ---- N5：版本 ----
 
-TEST(ProtocolTest, N5_ProtocolVersionIsOne) {
-    EXPECT_EQ(kProtocolVersion, 1);
+TEST(ProtocolTest, N5_ProtocolVersionIs2) {
+    EXPECT_EQ(kProtocolVersion, 2);  // R6：快照的 self 改成 SelfView
 }
 
 TEST(ProtocolTest, N5_HelloRoundTrip) {
@@ -318,7 +314,6 @@ TEST(ProtocolTest, N4_SnapshotRoundTripKeepsEveryField) {
 
 TEST(ProtocolTest, N4_SnapshotRoundTripWithoutOptionalFields) {
     PlayerView sent = fullView();
-    sent.self.lastPlaceTime.reset();
     sent.opponentSkillRevealed.reset();
     sent.boardScores.reset();
     sent.zones.clear();
@@ -381,6 +376,16 @@ TEST(ProtocolTest, N4_SnapshotOfJoinerHidesHostPrivateInfo) {
     EXPECT_EQ(self.value("energy").toInt(), 2);
     EXPECT_EQ(self.value("skill").toString(), "destroy");
     EXPECT_EQ(line.count("\"energy\""), 1) << line.toStdString();
+}
+
+// R6：self 剛好只有 SelfView 的五個欄位，沒有 lastPlaceTime、score
+TEST(ProtocolTest, N4_R6_SnapshotSelfHasOnlyPublicFields) {
+    const QJsonObject self = QJsonDocument::fromJson(encodeMessage(SnapshotMessage{fullView()})).object()
+                                 .value("self").toObject();
+    std::set<QString> keys;
+    for (const QString& key : self.keys()) keys.insert(key);
+    const std::set<QString> expected{"energy", "regenProgress", "skill", "dominateCharges", "destroyUsed"};
+    EXPECT_EQ(keys, expected);
 }
 
 // ---- U11：linesCleared ----

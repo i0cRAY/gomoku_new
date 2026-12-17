@@ -117,7 +117,7 @@ void HudView::setTitle(const QString& title) {
 void HudView::setView(const PlayerView& newView) {
     view = newView;
     energyBar->setSegments(energySegments(view, config.maxEnergy));
-    placeLabel->setText(isPlaceReady(view, config.placeCooldown) ? QStringLiteral("可以下子")
+    placeLabel->setText(isPlaceReady(view) ? QStringLiteral("可以下子")
                                                                  : QStringLiteral("下子間隔中…"));
     const std::string detail = skillDetailText(view);
     detailLabel->setText(toQString(detail));

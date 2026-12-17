@@ -12,7 +12,7 @@
 // 編解碼在 net/protocol.h
 
 // spec N5：與程式發行版本分開，之後每次規則變更就加 1
-inline constexpr int kProtocolVersion = 1;
+inline constexpr int kProtocolVersion = 2;  // spec N5（R6：快照的 self 改成 SelfView）
 
 struct HelloMessage {          // 加入方 → 主機
     int version = kProtocolVersion;

@@ -198,6 +198,20 @@ TEST(ArchitectureTest, AR9_MainCppIsCompositionRoot) {
     EXPECT_TRUE(found.empty());
 }
 
+// ---- AR10：PlayerView 不帶 PlayerState（E5，R6） ----
+
+TEST(ArchitectureTest, AR10_PlayerViewMayNotIncludePlayerState) {
+    const auto found = checkSource("src/core/player_view.h",
+                                   "#include \"core/board.h\"\n#include \"core/player_state.h\"\n");
+    EXPECT_TRUE(hasViolation(found, "core/player_state.h", "AR10"));
+    EXPECT_FALSE(hasViolation(found, "core/board.h", "AR10"));
+}
+
+TEST(ArchitectureTest, AR10_OtherCoreFilesMayIncludePlayerState) {
+    const auto found = checkSource("src/core/energy_manager.h", "#include \"core/player_state.h\"\n");
+    EXPECT_TRUE(found.empty());
+}
+
 // ---- AR6：違規和白名單完全一致 ----
 
 TEST(ArchitectureTest, AR6_ParsesAllowlist) {

@@ -12,7 +12,7 @@
 // E6：每格的填滿比例 0.0–1.0。前 energy 格填滿，下一格依回能比例部分填滿；滿格時全部填滿
 std::vector<double> energySegments(const PlayerView&, int maxEnergy);
 // U2：下子間隔是否已過
-bool isPlaceReady(const PlayerView&, TimeMs placeCooldown);
+bool isPlaceReady(const PlayerView&);
 
 // U2、S3：技能是否可以使用（能量 ≥ 該技能的消耗；摧毀還沒用過）
 bool isSkillAvailable(const PlayerView&, const SkillConfig&);

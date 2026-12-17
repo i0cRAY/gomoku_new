@@ -175,6 +175,10 @@ std::vector<Violation> checkSource(const std::string& path, const std::string& c
         if (const std::string rule = ruleFor(layer, inc); !rule.empty()) {
             add(inc.header, rule);
         }
+        // AR10：自己的狀態只用 SelfView 穿過邊界（E5，R6）
+        if (path == "src/core/player_view.h" && !inc.angled && inc.header == "core/player_state.h") {
+            add(inc.header, "AR10");
+        }
     }
 
     if (layer == Layer::Core) {

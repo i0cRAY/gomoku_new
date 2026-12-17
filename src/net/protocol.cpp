@@ -85,17 +85,15 @@ QJsonArray toJson(const Board& board) {
     return rows;
 }
 
-QJsonObject toJson(const PlayerState& s) {
-    QJsonObject o{
+// R6：只有 SelfView 的五個欄位（spec N4、E5）
+QJsonObject toJson(const SelfView& s) {
+    return QJsonObject{
         {"energy", s.energy},
         {"regenProgress", qint64{s.regenProgress}},
         {"skill", nameOf(kSkillNames, s.skill)},
         {"dominateCharges", s.dominateCharges},
         {"destroyUsed", s.destroyUsed},
-        {"score", s.score},
     };
-    if (s.lastPlaceTime) o.insert("lastPlaceTime", qint64{*s.lastPlaceTime});
-    return o;
 }
 
 // N7：只帶對局規則；showAiInfo 與 ai 只有人機模式用，不送
@@ -317,16 +315,14 @@ Board readBoard(Reader& r, const QJsonArray& rows) {
     return board;
 }
 
-PlayerState readState(Reader& r, const QJsonObject& object) {
+SelfView readSelf(Reader& r, const QJsonObject& object) {
     Reader s(object);
-    PlayerState state;
+    SelfView state;
     state.energy = s.integer("energy");
     state.regenProgress = s.time("regenProgress");
-    if (s.has("lastPlaceTime")) state.lastPlaceTime = s.time("lastPlaceTime");
     state.skill = s.enumeration("skill", kSkillNames);
     state.dominateCharges = s.integer("dominateCharges");
     state.destroyUsed = s.boolean("destroyUsed");
-    state.score = s.integer("score");
     if (!s.ok()) r.fail();
     return state;
 }
@@ -387,7 +383,7 @@ PlayerView readView(Reader& r) {
     v.board = readBoard(r, r.array("board"));
     v.status = r.enumeration("status", kStatusNames);
     v.now = r.time("now");
-    v.self = readState(r, r.child("self"));
+    v.self = readSelf(r, r.child("self"));
     v.placeCooldownRemaining = r.time("placeCooldownRemaining");
     v.nextEnergyRatio = r.ratio("nextEnergyRatio");
     if (r.has("opponentSkillRevealed")) v.opponentSkillRevealed = r.enumeration("opponentSkillRevealed", kSkillNames);

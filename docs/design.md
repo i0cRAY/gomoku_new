@@ -110,6 +110,7 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 |AR7|`src/platform` 不得 include `app/`、`net/`、`ui/`|
 |AR8|`src/compose` 不得 include `ui/`|
 |AR9|`src/ui` 不得 include `net/`、`platform/`、`app/local_session.h`、`app/host_session.h`、`app/remote_session.h`（組裝交給 `src/compose`）|
+|AR10|`src/core/player_view.h` 不得 include `core/player_state.h`（E5：自己的狀態只用 `SelfView` 穿過邊界）|
 |AR6|違規必須和白名單 `tests/arch/architecture_allowlist.txt` 完全一致：白名單以外的違規失敗；白名單裡已經不存在的違規也失敗，要把那一行刪掉|
 
 白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
@@ -122,9 +123,10 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 
 不靠 include 檢查、另外追蹤的缺口：
 
-- `PlayerView` 直接帶 `Board`、`PlayerState` 穿過邊界（R6 邊界 DTO，會改封包格式，要先改 spec）。
 
-接受的取捨：`GameSession` 是 `QObject`（UI 用 signal 接收通知最自然）；`protocol` 用 `QJson`（`src/net` 本來就屬於外圈）。
+接受的取捨：`GameSession` 是 `QObject`（UI 用 signal 接收通知最自然）；`protocol` 用 `QJson`（`src/net` 本來就屬於外圈）；`PlayerView` 直接帶 `Board`（只有公開資訊的值物件，AI 需要它的方法來模擬下子）。
+
+`PlayerView` 不帶 `PlayerState`，自己的狀態改用邊界專用的 `SelfView`（R6），由 `viewFor` 逐欄填入；守門測試 AR10 確保 `player_view.h` 不 include `player_state.h`。
 
 ---
 
@@ -380,7 +382,7 @@ struct PlayerView {
     Board board;                         // 公開
     GameStatus status;
     TimeMs now;
-    PlayerState self;                    // 只有自己的狀態
+    SelfView self;                       // 只有自己的狀態，只列出公開給自己的欄位（R6）
     TimeMs placeCooldownRemaining;       // 自己的下子間隔剩餘毫秒，0 表示已過（spec P1-6、P4）
     double nextEnergyRatio;              // spec E6，下一格的累積比例 0.0–1.0
     std::optional<SkillId> opponentSkillRevealed;  // 對手第一次用技能後才有值，只有名稱（spec S1）
@@ -655,7 +657,7 @@ signals:
 
 `Transport` 和訊息型別放在 `src/core`，因為 `src/app`（使用它）與 `src/net`（實作它）都只能依賴 core（比照 `core/ai_player.h`）。Session 的測試用 `tests/app/fake_transport.h`：記錄送出的訊息，直接呼叫 callback 模擬收到訊息、對手離開與斷線，不開 socket。NetworkManager 沒有測試專用的方法；它的測試用手動操作的 `QTcpSocket`／`QTcpServer` 當對手，製造真的斷線與真的沒有回應（N6）。
 
-HostSession 的快照間隔（N4）由建構子傳入，MainWindow 從 `NetConfig::snapshotInterval` 取值。
+HostSession 的快照間隔（N4）由建構子傳入，SessionFactory 從 `NetConfig::snapshotInterval` 取值（§4.11）。
 
 NetworkManager 只負責連線本身：主機只接受一位對手（握手完成後停止監聽，握手前多出來的連線直接關閉，N1）、握手比對版本（主機收到版本不同的 `hello` 時仍回 `welcome` 告知自己的版本，然後斷線並繼續等下一位；加入方看到版本不同就發 `versionMismatch`，N5）、心跳與逾時（N6）、`leave`（N8）。遊戲內容的訊息一律經 `send`／`messageReceived` 交給 HostSession、RemoteSession 處理。
 
@@ -670,7 +672,7 @@ NetworkManager 只負責連線本身：主機只接受一位對手（握手完�
 |`opponent_ready`|主機 → 加入方|—（只告知對手已確定，不透露選了什麼，spec S1）|
 |`request`|加入方 → 主機|`seq`、`action`|
 |`reject`|主機 → 加入方|`seq`、`reason`|
-|`snapshot`|主機 → 加入方|加入方的 PlayerView：棋盤（含 Destroyed）、禁區、雙方分數、模式與剩餘時間或目標分數、是否在延長賽中、盤面分（有決勝時）、最近消除的連線、加入方自己的狀態（不含主機方的能量與霸道次數，spec N4）|
+|`snapshot`|主機 → 加入方|加入方的 PlayerView：棋盤（含 Destroyed）、禁區、雙方分數、模式與剩餘時間或目標分數、是否在延長賽中、盤面分（有決勝時）、最近消除的連線、加入方自己的狀態（`self`：SelfView 的 energy、regenProgress、skill、dominateCharges、destroyUsed；不含主機方的能量與霸道次數，spec N4）|
 |`linesCleared`|主機 → 加入方|被消除的連線（給 U11 動畫用；快照也會帶，這則只是讓動畫即時）|
 |`ping`|雙向|—|
 |`rematch`|雙向|—（對局結束後：雙方都送出後才回到技能選擇，spec G4）|
@@ -678,7 +680,7 @@ NetworkManager 只負責連線本身：主機只接受一位對手（握手完�
 |`rematch_reply`|雙向|`accept`（true 時雙方回到技能選擇，false 時本局繼續）|
 |`leave`|雙向|—（回主選單；送出後斷線，另一方顯示「對手已離開」，spec N8）|
 
-`kProtocolVersion` 目前為 1，之後每次規則變更就加 1（spec N5）。
+`kProtocolVersion` 目前為 2（R6：快照的 `self` 拿掉 `lastPlaceTime`、`score`），之後每次規則或封包格式變更就加 1（spec N5）。
 
 **主機端**：網路收到的 `request` 和本機玩家的操作，都進同一個 `GameController::submit`，時間一律用主機的 GameClock。 **加入方**：不執行任何規則，只把操作轉成 `request` 送出，再依收到的 `snapshot` 更新畫面。加入方使用 `RemoteSession`（見 §4.6）：只保存收到的 PlayerView，不自己判定。加入方的能量條使用快照裡的 `nextEnergyRatio`；兩次快照之間（200 ms）由本機時鐘依回能速度往上補，讓動畫連續，收到新快照時再校正。
 
