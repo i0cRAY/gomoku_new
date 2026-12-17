@@ -268,9 +268,9 @@ TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT26) {
 }
 
 TEST(ArenaRunTest, A2_TimingOptionsChangeNewEngine) {
-    ArenaOptions ready = twoGames(ArenaSkill::None);
-    ready.timing = DecisionTiming::Ready;
-    const ArenaResult changed = runArena(ready, MatchMode::ScoreTarget);
+    ArenaOptions fixed = twoGames(ArenaSkill::None);
+    fixed.timing = DecisionTiming::Fixed;  // 預設是 ready（T27），指定非預設值才看得出差別
+    const ArenaResult changed = runArena(fixed, MatchMode::ScoreTarget);
     const ArenaResult normal = runArena(twoGames(ArenaSkill::None), MatchMode::ScoreTarget);
     EXPECT_NE(changed.a.decisions, normal.a.decisions);
     EXPECT_EQ(changed.unfinished, 0);

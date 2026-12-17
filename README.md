@@ -107,7 +107,7 @@ cmake --build build-release -j --target ai_arena
 |`--a`、`--b`|`new`、`baseline`、`t25` 或 `t26`|A 為 `new`、B 為 `baseline`|
 |`--reserve R`|`new` 的保留能量（spec A15），用來比較不同的 R|`AIConfig` 的預設值|
 |`--reaction N`|`new` 的反應時間（毫秒，spec A2）|`AIConfig` 的預設值|
-|`--timing`|`new` 的決策時機（spec A2）：`fixed`（照反應時間）、`cooldown`（想下子但下子間隔未過時，提早到下子間隔結束）、`ready`（另外能量不足時提早到下一格能量回來）|`AIConfig` 的預設值|
+|`--timing`|`new` 的決策時機（spec A2）：`fixed`（照反應時間）、`cooldown`（想下子但下子間隔未過時，提早到下子間隔結束）、`ready`（另外能量不足時提早到下一格能量回來）|`AIConfig` 的預設值（`ready`，T27）|
 |`--vcf-margin M`|`new` 擋對手連續衝四的門檻（spec A20：對手推算能量 ≥ L₀ − M 才擋；很大的值等於一律擋）|`AIConfig` 的預設值|
 
 輸出 A 方的勝率（和局算半場）與 95% 信賴區間、執黑與執白各自的勝率、平均分數與技能次數、被拒絕的請求、沒有結束的場數，以及 `decide` 的計算時間。每次的結果記在 [`docs/ai_benchmark.md`](docs/ai_benchmark.md)。

@@ -1208,8 +1208,8 @@ constexpr TimeMs kCooldown = 500;  // spec §5
 
 }  // namespace
 
-TEST(AIDecisionTest, A2_DefaultTimingIsFixed) {
-    EXPECT_EQ(AIConfig{}.decisionTiming, DecisionTiming::Fixed);
+TEST(AIDecisionTest, A2_DefaultTimingIsReady) {
+    EXPECT_EQ(AIConfig{}.decisionTiming, DecisionTiming::Ready);  // T27 跑分選定 C2
 }
 
 TEST(AIDecisionTest, A2_FixedTimingWaitsForNextReaction) {
