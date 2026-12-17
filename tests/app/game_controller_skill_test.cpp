@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/game_controller.h"
+#include "recording_events.h"
 
 namespace {
 
@@ -15,14 +16,6 @@ SkillAction useSkill(PlayerId player, SkillId skill, std::optional<Pos> target =
 
 class SkillFlowTest : public ::testing::Test {
 protected:
-    void SetUp() override {
-        QObject::connect(&controller, &GameController::stateChanged, [this] { ++stateChangedCount; });
-        QObject::connect(&controller, &GameController::actionRejected,
-                         [this](PlayerId, RejectReason r, std::optional<Pos>) { rejections.push_back(r); });
-        QObject::connect(&controller, &GameController::gameOver,
-                         [this](GameStatus, std::array<int, 2>) { ++gameOverCount; });
-    }
-
     void start(SkillId blackSkill, SkillId whiteSkill) {
         controller.selectSkill(PlayerId::Black, blackSkill);
         controller.selectSkill(PlayerId::White, whiteSkill);
@@ -40,10 +33,10 @@ protected:
         c.startEnergy = 1;
         return c;
     }();
-    GameController controller{config};
-    int stateChangedCount = 0;
-    int gameOverCount = 0;
-    std::vector<RejectReason> rejections;
+    RecordingEvents events;
+    GameController controller{config, &events};
+    int& stateChangedCount = events.stateChangedCount;
+    std::vector<RejectReason> rejections() const { return events.rejectReasons(); }
 };
 
 // ---- G1a、S1：技能選擇階段 ----
@@ -155,8 +148,8 @@ TEST_F(SkillFlowTest, S3_RejectedWithoutEnergy) {
     start(SkillId::Dominate, SkillId::Bomb);
     ASSERT_TRUE(controller.submit(PlaceAction{PlayerId::Black, {0, 0}}, 0).accepted);  // 能量 1 → 0
     EXPECT_EQ(controller.submit(useSkill(PlayerId::Black, SkillId::Dominate), 1999).reason, RejectReason::NoEnergy);
-    ASSERT_FALSE(rejections.empty());
-    EXPECT_EQ(rejections.back(), RejectReason::NoEnergy);
+    ASSERT_FALSE(rejections().empty());
+    EXPECT_EQ(rejections().back(), RejectReason::NoEnergy);
     EXPECT_EQ(controller.viewFor(PlayerId::Black).self.energy, 0);  // P3：不扣能量
 }
 
@@ -229,9 +222,8 @@ TEST_F(SkillFlowTest, SB1_SB2_SB4_BombRejectionsThroughController) {
 
 TEST_F(SkillFlowTest, W3_BombNeverTriggersWin) {
     config.regenInterval = 500;
-    GameController game{config};
-    int gameOvers = 0;
-    QObject::connect(&game, &GameController::gameOver, [&](GameStatus, std::array<int, 2>) { ++gameOvers; });
+    RecordingEvents gameEvents;
+    GameController game{config, &gameEvents};
     game.selectSkill(PlayerId::Black, SkillId::Bomb);
     game.selectSkill(PlayerId::White, SkillId::Bomb);
     game.confirmSkill(PlayerId::Black);
@@ -245,5 +237,5 @@ TEST_F(SkillFlowTest, W3_BombNeverTriggersWin) {
     ASSERT_TRUE(game.submit(PlaceAction{PlayerId::White, {4, 0}}, 0).accepted);
     ASSERT_TRUE(game.submit(SkillAction{PlayerId::Black, SkillId::Bomb, Pos{4, 0}}, 6000).accepted);
     EXPECT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::Running);
-    EXPECT_EQ(gameOvers, 0);
+    EXPECT_TRUE(gameEvents.gameOvers.empty());
 }

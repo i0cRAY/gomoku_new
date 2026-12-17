@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "app/game_controller.h"
+#include "recording_events.h"
 
 namespace {
 
@@ -19,12 +20,6 @@ std::vector<Pos> sorted(std::vector<Pos> v) {
     return v;
 }
 
-struct GameOverEvent {
-    GameStatus status;
-    std::array<int, 2> scores;
-    std::optional<std::array<int, 2>> boardScores;
-};
-
 }  // namespace
 
 class ScoringTest : public ::testing::Test {
@@ -34,13 +29,7 @@ protected:
     }
 
     void start(SkillId blackSkill = SkillId::Dominate, SkillId whiteSkill = SkillId::Bomb) {
-        game = std::make_unique<GameController>(config);
-        QObject::connect(game.get(), &GameController::linesCleared,
-                         [this](std::vector<ClearedLine> lines) { cleared.push_back(lines); });
-        QObject::connect(game.get(), &GameController::gameOver,
-                         [this](GameStatus s, std::array<int, 2> scores, std::optional<std::array<int, 2>> board) {
-                             gameOvers.push_back({s, scores, board});
-                         });
+        game = std::make_unique<GameController>(config, &events);
         game->selectSkill(PlayerId::Black, blackSkill);
         game->selectSkill(PlayerId::White, whiteSkill);
         game->confirmSkill(PlayerId::Black);
@@ -61,9 +50,10 @@ protected:
     std::array<int, 2> scores() const { return game->viewFor(PlayerId::Black).scores; }
 
     MatchConfig config;
+    RecordingEvents events;  // 宣告在 game 前面，比它活得久
     std::unique_ptr<GameController> game;
-    std::vector<std::vector<ClearedLine>> cleared;
-    std::vector<GameOverEvent> gameOvers;
+    std::vector<std::vector<ClearedLine>>& cleared = events.cleared;
+    std::vector<RecordingEvents::GameOver>& gameOvers = events.gameOvers;
 };
 
 // ---- W1、W2、W6：消除與計分 ----

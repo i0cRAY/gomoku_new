@@ -25,6 +25,10 @@ public:
 
 protected:
     void onTick(TimeMs now) override;
+    void onStateChanged() override;                             // N4：每次狀態改變就送快照
+    void onLinesCleared(const std::vector<ClearedLine>&) override;  // U11
+    void onSkillConfirmed(PlayerId) override;                   // S1：主機確定時通知加入方
+    void onGameOver(GameStatus, std::array<int, 2>, std::optional<std::array<int, 2>>) override;
 
 private:
     void onMessage(const Message&);

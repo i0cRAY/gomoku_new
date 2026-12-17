@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/game_controller.h"
+#include "recording_events.h"
 
 class CountdownRestartTest : public ::testing::Test {
 protected:
@@ -93,13 +94,13 @@ TEST_F(CountdownRestartTest, G2_CountdownLengthComesFromConfig) {
 // ---- G4：再來一局 ----
 
 TEST_F(CountdownRestartTest, G4_RestartResetsEverythingToSkillSelect) {
-    GameController game{config};
+    RecordingEvents events;
+    GameController game{config, &events};
     playBlackWin(game);
-    int changes = 0;
-    QObject::connect(&game, &GameController::stateChanged, [&] { ++changes; });
+    const int before = events.stateChangedCount;
 
     game.restart();
-    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(events.stateChangedCount - before, 1);
     const PlayerView view = game.viewFor(PlayerId::Black);
     EXPECT_EQ(view.status, GameStatus::SkillSelect);
     EXPECT_TRUE(view.lastClearedLines.empty());
@@ -150,9 +151,9 @@ TEST_F(CountdownRestartTest, G4_S4_NewMatchStartsFresh) {
 }
 
 TEST_F(CountdownRestartTest, U7_SkillConfirmedSignalTellsWho) {
-    GameController game{config};
-    std::vector<PlayerId> confirmedPlayers;
-    QObject::connect(&game, &GameController::skillConfirmed, [&](PlayerId p) { confirmedPlayers.push_back(p); });
+    RecordingEvents events;
+    GameController game{config, &events};
+    const std::vector<PlayerId>& confirmedPlayers = events.confirmed;
     game.selectSkill(PlayerId::White, SkillId::Bomb);
     game.confirmSkill(PlayerId::Black);  // 沒選，忽略
     game.confirmSkill(PlayerId::White);
@@ -226,19 +227,17 @@ TEST_F(CountdownRestartTest, G4a_RestartDuringSkillSelectKeepsSelection) {
 }
 
 TEST_F(CountdownRestartTest, W5_AbortEndsWithoutResult) {
-    GameController game{config};
-    std::vector<GameStatus> overs;
-    QObject::connect(&game, &GameController::gameOver,
-                     [&](GameStatus s, std::array<int, 2>) { overs.push_back(s); });
+    RecordingEvents events;
+    GameController game{config, &events};
     confirmBoth(game);
     game.tick(0);
     game.abort();
     EXPECT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::Aborted);
-    ASSERT_EQ(overs.size(), 1u);
-    EXPECT_EQ(overs[0], GameStatus::Aborted);
+    ASSERT_EQ(events.gameOvers.size(), 1u);
+    EXPECT_EQ(events.gameOvers[0].status, GameStatus::Aborted);
     EXPECT_EQ(game.submit(PlaceAction{PlayerId::Black, {7, 7}}, 100).reason, RejectReason::GameNotRunning);
     game.abort();  // 已結束時再中止不會重複發出
-    EXPECT_EQ(overs.size(), 1u);
+    EXPECT_EQ(events.gameOvers.size(), 1u);
 }
 
 TEST_F(CountdownRestartTest, G4b_AbortDuringSkillSelect) {

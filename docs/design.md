@@ -92,7 +92,7 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 |圈|類別|目錄|
 |---|---|---|
 |Entities|Board、RuleChecker、EnergyManager、SkillSystem、ZoneMap、AIEngine、PlayerState、PlayerView、設定|`src/core`|
-|Use Cases|GameController|`src/app`|
+|Use Cases|GameController（輸出埠 `GameEvents`）|`src/app`|
 |Interface Adapters|LocalSession、HostSession、RemoteSession、protocol、HudModel、MenuModel、BoardInput、BoardGeometry|`src/app`、`src/net`、`src/ui`|
 |Frameworks & Drivers|Qt 畫面元件、NetworkManager、QtClock、SessionFactory|`src/ui`、`src/net`、`src/platform`、`src/compose`|
 
@@ -114,11 +114,10 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 
 白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
 
-目前的違規（2026-12，R4 之後共 1 項，另有 1 項接受）：
+目前的違規（2026-12，R5 之後共 0 項，另有 1 項接受）：
 
 |檔案|include|原因|預計|
 |---|---|---|---|
-|`app/game_controller.h`|`QObject`|Use Case 用 Qt signal 通知事件|R5 GameEvents 介面|
 |`app/game_session.h`|`QObject`|UI 用 Qt signal 接收 Session 的通知|接受|
 
 不靠 include 檢查、另外追蹤的缺口：
@@ -336,13 +335,24 @@ public:
 
 ### 4.6 GameController（`src/app/game_controller.h`）— spec G、P、W、SZ、SX
 
-唯一可以修改遊戲狀態的地方。QObject，只依賴 QtCore。
+唯一可以修改遊戲狀態的地方。純 C++（R5），事件經由輸出埠 `GameEvents` 通知外層，由 LocalSession 轉成 Qt signal。
 
 ```cpp
-class GameController : public QObject {
-    Q_OBJECT
+// src/app/game_events.h：GameController 的輸出埠，每個方法都有空的預設實作
+class GameEvents {
 public:
-    GameController(MatchConfig, QObject* parent = nullptr);
+    virtual ~GameEvents() = default;
+    virtual void stateChanged() {}                    // 收到後呼叫 viewFor(自己) 取資料
+    virtual void actionRejected(PlayerId, RejectReason, std::optional<Pos>) {}
+    virtual void linesCleared(const std::vector<ClearedLine>&) {}   // W1、U11
+    virtual void gameOver(GameStatus, std::array<int, 2> scores,
+                          std::optional<std::array<int, 2>> boardScores) {}   // U6；只有用盤面分決勝時才有值（W11）
+    virtual void skillConfirmed(PlayerId) {}          // 只告知是誰，不透露選了什麼（S1、U7）
+};
+
+class GameController {
+public:
+    GameController(MatchConfig, GameEvents* events = nullptr);   // 只有一個聽眾；nullptr 表示沒人聽
     void selectSkill(PlayerId, SkillId);              // 技能選擇階段才有效（spec S1、G1a）
     void confirmSkill(PlayerId);                      // 未選技能時忽略；雙方都確定後進入倒數，對局時間從 −3000 起算（spec G2）
     ActionResult submit(const Action&, TimeMs now);   // 依 spec P1 / SB4 / SZ5 / SX4 的順序檢查
@@ -350,23 +360,17 @@ public:
     PlayerView viewFor(PlayerId) const;               // 某位玩家看得到的資訊（spec E5）
     void restart();                                   // G4、G4a：任何狀態都可呼叫，重置後回到技能選擇
     void abort();                                     // G4a、G4b、W5：狀態變成 Aborted，不計勝負
-signals:
-    void stateChanged();                              // 收到後呼叫 viewFor(自己) 取資料
-    void actionRejected(PlayerId, RejectReason, std::optional<Pos>);
-    void linesCleared(std::vector<ClearedLine>);      // W1、U11
-    void gameOver(GameStatus, std::array<int, 2> scores,
-                  std::optional<std::array<int, 2>> boardScores);   // U6；只有用盤面分決勝時才有值（W11）
 };
 ```
 
 `submit` 的步驟：
 
 1. 把雙方 PlayerState 推進到 `now`（EnergyManager::advance）；若 `now` ≥ 時限：不同分就結束對局（W7、W9）；同分且還沒進延長賽就切換成延長賽（W10）；若 `now` ≥ 時限 + 延長時間，依分數、再依盤面分結束對局（W10、W11）
-2. 依 spec 的順序檢查，失敗就發 `actionRejected` 並回傳
+2. 依 spec 的順序檢查，失敗就通知 `GameEvents::actionRejected` 並回傳
 3. 套用變更：
-    - 下子：`Board::set` → `SkillSystem::onPlaced`（霸道禁區）→ `RuleChecker::findLines` → 有連線就移除棋子、加分（W1、W2、W6）、發 `linesCleared` → 達分模式檢查 W8 → 棋盤沒有空格就結束（W4；同分時直接比盤面分，不進延長賽）
+    - 下子：`Board::set` → `SkillSystem::onPlaced`（霸道禁區）→ `RuleChecker::findLines` → 有連線就移除棋子、加分（W1、W2、W6）、通知 `linesCleared` → 達分模式檢查 W8 → 棋盤沒有空格就結束（W4；同分時直接比盤面分，不進延長賽）
     - 技能：`EnergyManager::consume(state, costOf(skill))`（S2）→ `SkillSystem::apply`（摧毀時一併清掉範圍內的禁區）
-4. 發 `stateChanged`（結束時再發 `gameOver`）
+4. 通知 `stateChanged`（結束時再通知 `gameOver`）
 
 **資訊隱藏（spec E5）**：雙方完整的 PlayerState 只存在 GameController 內部，不對外公開。外部（UI、AI、網路）一律透過 `viewFor` 取得 `PlayerView`（定義在 `src/core/player_view.h`，因為 `src/net` 也要用，而 net 不能依賴 app）：
 
@@ -421,7 +425,7 @@ signals:
 };
 ```
 
-- `LocalSession`：持有 GameController 與 GameClock（人機模式時 GameController 內含 AI）。M1、M3 用它。本機（M1、M3）的 `requestRematch` 直接呼叫 `GameController::restart()`。
+- `LocalSession`：持有 GameController 與 GameClock（人機模式時 GameController 內含 AI）。M1、M3 用它。GameController 的事件經由內部轉接器 `ControllerEvents : GameEvents` 交給 protected virtual 的 `onStateChanged`、`onActionRejected`、`onLinesCleared`、`onGameOver`、`onSkillConfirmed`，預設轉成 GameSession 的 Qt signal（GameSession 的 signal 和 GameEvents 同名，所以不直接繼承）；HostSession 覆寫它們，先呼叫基底再送快照、通知對手準備、清除重開旗標。本機（M1、M3）的 `requestRematch` 直接呼叫 `GameController::restart()`。
 - `HostSession`（`src/app/host_session.h`）：區網主機端，繼承 `LocalSession`，另外持有握手完成的 NetworkManager。主機為黑方、加入方為白方。加入方的 `select_skill`／`confirm_skill`／`request` 都進同一個 GameController（`request` 的 `player` 一律改成白方，N2），被拒絕時回 `reject`（帶原本的 `seq`）。快照：GameController 發 `stateChanged` 時送出 `viewFor(白方)`，但 tick 造成的 `stateChanged` 不送，改由每 `NetConfig::snapshotInterval`（200 ms）的定時快照負責；tick 中對局狀態改變（倒數結束、時間到）時立刻送（N4）。`linesCleared` 照轉；主機確定技能時送 `opponent_ready`。再來一局：結束後雙方都送出 `rematch` 才重開（G4）；對局中的邀請同一時間只有一個，雙方同時邀請視為彼此同意（N9）。收到 `leave` 或斷線時中止本局，發 `opponentLeft` 或 `connectionLost`。
 - `RemoteSession`（`src/app/remote_session.h`）：區網加入方用。只保存最近一次快照的 PlayerView，`request` 轉成網路訊息（附遞增的 `seq`，並記住目標格，收到 `reject` 時用來給 P6 提示），不做任何判定。`viewFor` 只能取自己的顏色，所以不支援 M1a。兩次快照之間由 `extrapolate` 依本機經過的時間往前推（見 §4.9）。
 

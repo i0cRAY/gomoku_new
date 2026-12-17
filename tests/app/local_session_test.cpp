@@ -199,3 +199,47 @@ TEST_F(LocalSessionTest, A1_AIActsOnClockTicks) {
     clock.advance(1000);
     EXPECT_GE(countStones(session.viewFor(PlayerId::Black).board, Cell::White), 1);  // 對局開始後 AI 經由 tick 下子
 }
+
+// ---- R5：LocalSession 把 GameEvents 轉成 GameSession 的 Qt signal ----
+
+TEST(LocalSessionEventsTest, R5_LocalSessionForwardsEvents) {
+    MatchConfig config;
+    config.countdown = 0;
+    config.placeCooldown = 0;
+    config.startEnergy = 10;
+    config.mode = MatchMode::ScoreTarget;
+    config.targetScore = 5;
+    ManualClock clock;
+    LocalSession session{config, PlayerId::Black, clock};
+    int stateChanged = 0;
+    int opponentReady = 0;
+    std::vector<RejectReason> rejections;
+    std::vector<std::vector<ClearedLine>> cleared;
+    std::vector<GameStatus> overs;
+    QObject::connect(&session, &GameSession::stateChanged, [&] { ++stateChanged; });
+    QObject::connect(&session, &GameSession::opponentReady, [&] { ++opponentReady; });
+    QObject::connect(&session, &GameSession::actionRejected,
+                     [&](PlayerId, RejectReason r, std::optional<Pos>) { rejections.push_back(r); });
+    QObject::connect(&session, &GameSession::linesCleared, [&](std::vector<ClearedLine> l) { cleared.push_back(l); });
+    QObject::connect(&session, &GameSession::gameOver,
+                     [&](GameStatus s, std::array<int, 2>, std::optional<std::array<int, 2>>) { overs.push_back(s); });
+
+    session.request(PlaceAction{PlayerId::Black, {0, 0}});  // 技能選擇中
+    EXPECT_EQ(rejections, std::vector<RejectReason>{RejectReason::GameNotRunning});
+
+    session.selectSkill(PlayerId::Black, SkillId::Dominate);
+    EXPECT_GE(stateChanged, 1);
+    session.selectSkill(PlayerId::White, SkillId::Destroy);
+    session.confirmSkill(PlayerId::Black);
+    EXPECT_EQ(opponentReady, 0);  // 自己確定不算「對手已準備」
+    session.confirmSkill(PlayerId::White);
+    EXPECT_EQ(opponentReady, 1);  // S1、U7
+
+    clock.advance(GameClock::kTickInterval);  // 倒數 0：第一個 tick 就開始對局
+    for (int i = 0; i < 5; ++i) {
+        session.request(PlaceAction{PlayerId::Black, {i, 0}});
+    }
+    ASSERT_EQ(cleared.size(), 1u);  // W1、U11
+    EXPECT_EQ(cleared[0][0].owner, PlayerId::Black);
+    EXPECT_EQ(overs, std::vector<GameStatus>{GameStatus::BlackWon});  // W8、U6
+}

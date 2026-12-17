@@ -5,6 +5,7 @@
 
 #include "app/game_controller.h"
 #include "app/local_session.h"
+#include "recording_events.h"
 #include "core/ai_engine.h"
 #include "manual_clock.h"
 
@@ -51,9 +52,9 @@ protected:
 };
 
 TEST_F(AIControllerTest, A2a_AttachedAIChoosesAndConfirmsSkill) {
-    GameController game{config};
-    std::vector<PlayerId> confirmed;
-    QObject::connect(&game, &GameController::skillConfirmed, [&](PlayerId p) { confirmed.push_back(p); });
+    RecordingEvents events;
+    GameController game{config, &events};
+    const std::vector<PlayerId>& confirmed = events.confirmed;
     game.attachAI(PlayerId::White, whiteAI());
     ASSERT_EQ(confirmed.size(), 1u);
     EXPECT_EQ(confirmed[0], PlayerId::White);
@@ -135,11 +136,12 @@ TEST_F(AIControllerTest, M1a_A3_ShowAiInfoDoesNotChangeWhatAISees) {
 // 回能與下子間隔都是 500 ms，所以每次 tick 雙方都會各下一子
 TEST_F(AIControllerTest, P5_TwoAIsAlternateFirstMoveEachTick) {
     config.regenInterval = 500;
-    GameController game{config};
+    RecordingEvents events;
+    GameController game{config, &events};
     std::vector<PlayerId> order;
     int blackStones = 0;
     int whiteStones = 0;
-    QObject::connect(&game, &GameController::stateChanged, [&] {
+    events.onStateChanged = [&] {
         const Board board = game.viewFor(PlayerId::Black).board;
         const int black = countStones(board, Cell::Black);
         const int white = countStones(board, Cell::White);
@@ -151,7 +153,7 @@ TEST_F(AIControllerTest, P5_TwoAIsAlternateFirstMoveEachTick) {
         }
         blackStones = black;
         whiteStones = white;
-    });
+    };
     game.attachAI(PlayerId::Black, std::make_unique<AIEngine>(PlayerId::Black, config, 1));
     game.attachAI(PlayerId::White, std::make_unique<AIEngine>(PlayerId::White, config, 2));
     for (TimeMs t : {0, 500, 1000}) {
@@ -170,7 +172,8 @@ TEST_F(AIControllerTest, P5_TwoAIsAlternateFirstMoveEachTick) {
 }
 
 TEST_F(AIControllerTest, G4_AIChoosesAgainAfterRestart) {
-    GameController game{config};
+    RecordingEvents events;
+    GameController game{config, &events};
     game.attachAI(PlayerId::White, whiteAI());
     humanConfirms(game);
     TimeMs t = 0;
@@ -180,8 +183,8 @@ TEST_F(AIControllerTest, G4_AIChoosesAgainAfterRestart) {
     }
     ASSERT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::WhiteWon);
 
-    std::vector<PlayerId> confirmed;
-    QObject::connect(&game, &GameController::skillConfirmed, [&](PlayerId p) { confirmed.push_back(p); });
+    events.confirmed.clear();  // 只看重開之後的確定
+    const std::vector<PlayerId>& confirmed = events.confirmed;
     game.restart();
     ASSERT_EQ(confirmed.size(), 1u);
     EXPECT_EQ(confirmed[0], PlayerId::White);

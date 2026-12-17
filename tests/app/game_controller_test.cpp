@@ -6,19 +6,9 @@
 #include <vector>
 
 #include "app/game_controller.h"
+#include "recording_events.h"
 
 namespace {
-
-struct Rejection {
-    PlayerId player;
-    RejectReason reason;
-    std::optional<Pos> pos;
-};
-
-struct GameOverEvent {
-    GameStatus status;
-    std::array<int, 2> scores;
-};
 
 PlaceAction black(int x, int y) {
     return PlaceAction{PlayerId::Black, Pos{x, y}};
@@ -32,15 +22,7 @@ PlaceAction white(int x, int y) {
 
 class GameControllerTest : public ::testing::Test {
 protected:
-    void SetUp() override {
-        QObject::connect(&controller, &GameController::stateChanged, [this] { ++stateChangedCount; });
-        QObject::connect(&controller, &GameController::actionRejected,
-                         [this](PlayerId p, RejectReason r, std::optional<Pos> pos) {
-                             rejections.push_back({p, r, pos});
-                         });
-        QObject::connect(&controller, &GameController::gameOver,
-                         [this](GameStatus s, std::array<int, 2> scores) { gameOvers.push_back({s, scores}); });
-    }
+    void SetUp() override {}
 
     // 雙方選技能並確定 → 倒數 → 對局時間 0 開始（G1a、G2）
     void startMatch() {
@@ -62,10 +44,11 @@ protected:
         c.startEnergy = 1;
         return c;
     }();
-    GameController controller{config};
-    int stateChangedCount = 0;
-    std::vector<Rejection> rejections;
-    std::vector<GameOverEvent> gameOvers;
+    RecordingEvents events;
+    GameController controller{config, &events};
+    int& stateChangedCount = events.stateChangedCount;
+    std::vector<RecordingEvents::Rejection>& rejections = events.rejections;
+    std::vector<RecordingEvents::GameOver>& gameOvers = events.gameOvers;
 };
 
 // ---- G2、G3：對局進行中才接受請求 ----
@@ -105,9 +88,10 @@ TEST_F(GameControllerTest, P1_Occupied) {
 }
 
 // 開局能量設成滿格，方便在時間 0 就使用霸道、摧毀（S2）
-std::unique_ptr<GameController> startedWithSkills(MatchConfig config, SkillId blackSkill, SkillId whiteSkill) {
+std::unique_ptr<GameController> startedWithSkills(MatchConfig config, SkillId blackSkill, SkillId whiteSkill,
+                                                  GameEvents* events = nullptr) {
     config.startEnergy = config.maxEnergy;
-    auto game = std::make_unique<GameController>(config);
+    auto game = std::make_unique<GameController>(config, events);
     game->selectSkill(PlayerId::Black, blackSkill);
     game->selectSkill(PlayerId::White, whiteSkill);
     game->confirmSkill(PlayerId::Black);
@@ -254,9 +238,7 @@ protected:
     }
 
     std::unique_ptr<GameController> started(const MatchConfig& match) {
-        auto game = std::make_unique<GameController>(match);
-        QObject::connect(game.get(), &GameController::gameOver,
-                         [this](GameStatus s, std::array<int, 2> scores) { gameOvers.push_back({s, scores}); });
+        auto game = std::make_unique<GameController>(match, &events);
         game->selectSkill(PlayerId::Black, SkillId::Dominate);
         game->selectSkill(PlayerId::White, SkillId::Dominate);
         game->confirmSkill(PlayerId::Black);
@@ -344,10 +326,8 @@ TEST(GameControllerDestroyTest, W4_DestroyFillingLastEmptyCellsEndsGame) {
     MatchConfig match;
     match.timeLimit = 3600000;  // 不讓時限先到
     match.regenInterval = 500;  // 每秒各下一子也不缺能量
-    auto game = startedWithSkills(match, SkillId::Destroy, SkillId::Dominate);
-    std::vector<GameStatus> overs;
-    QObject::connect(game.get(), &GameController::gameOver,
-                     [&](GameStatus s, std::array<int, 2>, std::optional<std::array<int, 2>>) { overs.push_back(s); });
+    RecordingEvents events;
+    auto game = startedWithSkills(match, SkillId::Destroy, SkillId::Dominate, &events);
 
     // 左上 5×5 以外依 ((x / 2) + y) % 2 塗滿：任何方向最多連 2 子，沒有人得分
     std::vector<Pos> blackCells;
@@ -379,7 +359,8 @@ TEST(GameControllerDestroyTest, W4_DestroyFillingLastEmptyCellsEndsGame) {
     EXPECT_EQ(view.status, GameStatus::Draw);  // 0 : 0 同分，盤面分也相同（W11）
     EXPECT_FALSE(view.overtime);
     EXPECT_EQ(view.boardScores, (std::array<int, 2>{0, 0}));
-    EXPECT_EQ(overs, std::vector<GameStatus>{GameStatus::Draw});
+    ASSERT_EQ(events.gameOvers.size(), 1u);
+    EXPECT_EQ(events.gameOvers[0].status, GameStatus::Draw);
 }
 
 // W4、W10：延長賽中棋盤下滿也直接結束，依盤面分判定
@@ -470,4 +451,50 @@ TEST_F(GameControllerTest, E2_Sec4_EnergyStartsAtThreeAndRegensFromZero) {
     game.tick(4000);
     EXPECT_EQ(game.viewFor(PlayerId::Black).self.energy, 5);
     EXPECT_EQ(game.viewFor(PlayerId::White).self.energy, 5);
+}
+
+// ---- R5：輸出埠 GameEvents（design §2.2、§4.6） ----
+
+TEST(GameEventsTest, R5_ControllerWorksWithoutListener) {
+    MatchConfig match;
+    match.mode = MatchMode::ScoreTarget;
+    match.targetScore = 5;
+    match.regenInterval = 500;
+    GameController game{match};  // 沒有聽眾
+    game.selectSkill(PlayerId::Black, SkillId::Dominate);
+    game.selectSkill(PlayerId::White, SkillId::Destroy);
+    game.confirmSkill(PlayerId::Black);
+    game.confirmSkill(PlayerId::White);
+    game.tick(0);
+    EXPECT_EQ(game.submit(black(0, 0), 0).reason, std::nullopt);
+    EXPECT_EQ(game.submit(black(1, 0), 0).reason, RejectReason::PlaceCooldown);  // 被拒也不會出錯
+    for (int i = 1; i < 5; ++i) {
+        ASSERT_TRUE(game.submit(black(i, 0), i * 1000).accepted);
+    }
+    EXPECT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::BlackWon);
+    game.restart();
+    EXPECT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::SkillSelect);
+    game.abort();
+    EXPECT_EQ(game.viewFor(PlayerId::Black).status, GameStatus::Aborted);
+}
+
+TEST(GameEventsTest, R5_EventOrderStateBeforeGameOver) {
+    MatchConfig match;
+    match.mode = MatchMode::ScoreTarget;
+    match.targetScore = 5;
+    match.regenInterval = 500;
+    RecordingEvents events;
+    GameController game{match, &events};
+    game.selectSkill(PlayerId::Black, SkillId::Dominate);
+    game.selectSkill(PlayerId::White, SkillId::Destroy);
+    game.confirmSkill(PlayerId::Black);
+    game.confirmSkill(PlayerId::White);
+    game.tick(0);
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_TRUE(game.submit(black(i, 0), i * 1000).accepted);
+    }
+    events.order.clear();
+    ASSERT_TRUE(game.submit(black(4, 0), 4000).accepted);  // 連五達分（W1、W8）
+    const std::vector<std::string> expected{"linesCleared", "stateChanged", "gameOver"};
+    EXPECT_EQ(events.order, expected);  // §4.6 步驟 3、4：先消除，再 stateChanged，最後 gameOver
 }

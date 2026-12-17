@@ -12,17 +12,23 @@ Cell stoneOf(PlayerId player) {
     return player == PlayerId::Black ? Cell::Black : Cell::White;
 }
 
+// 沒有聽眾時用的空實作：事件一律丟掉
+GameEvents& silentEvents() {
+    static struct : GameEvents {} none;
+    return none;
+}
+
 }  // namespace
 
-GameController::GameController(MatchConfig config, QObject* parent)
-    : QObject(parent), config(config), energy(config), skills(config.skill) {}
+GameController::GameController(MatchConfig config, GameEvents* events)
+    : events(events ? *events : silentEvents()), config(config), energy(config), skills(config.skill) {}
 
 void GameController::selectSkill(PlayerId player, SkillId skill) {
     if (status != GameStatus::SkillSelect || confirmed[indexOf(player)]) {
         return;  // G1a：按下確定後再選一律忽略
     }
     selectedSkill[indexOf(player)] = skill;
-    emit stateChanged();
+    events.stateChanged();
 }
 
 void GameController::confirmSkill(PlayerId player) {
@@ -38,8 +44,8 @@ void GameController::confirmSkill(PlayerId player) {
         lastTime = -config.countdown;
         initPlayers();  // 倒數期間就顯示所選技能與開局能量
     }
-    emit skillConfirmed(player);
-    emit stateChanged();
+    events.skillConfirmed(player);
+    events.stateChanged();
 }
 
 ActionResult GameController::submit(const Action& action, TimeMs now) {
@@ -60,7 +66,7 @@ void GameController::tick(TimeMs now) {
         return;  // W7：這次 tick 跨過時限，finish 已經發過 stateChanged
     }
     runAIs(now);
-    emit stateChanged();
+    events.stateChanged();
 }
 
 void GameController::attachAI(PlayerId player, std::unique_ptr<AIPlayer> ai) {
@@ -137,7 +143,7 @@ void GameController::restart() {
     boardScores.reset();
     lastTime = 0;
     firstAI = PlayerId::Black;
-    emit stateChanged();
+    events.stateChanged();
     for (PlayerId p : {PlayerId::Black, PlayerId::White}) {
         if (ais[indexOf(p)]) {
             letAIChooseSkill(p);  // A2a：每一局重新隨機選技能
@@ -242,7 +248,7 @@ ActionResult GameController::submitPlace(const PlaceAction& action, TimeMs now) 
     } else if (board.isFull()) {
         finishByScore();  // W4
     } else {
-        emit stateChanged();
+        events.stateChanged();
     }
     return ActionResult{true, std::nullopt};
 }
@@ -262,7 +268,7 @@ void GameController::clearLines(PlayerId player, Pos last) {
             board.set(p, Cell::Empty);  // W1：任何一方都可以再下
         }
     }
-    emit linesCleared(lastClearedLines);
+    events.linesCleared(lastClearedLines);
 }
 
 // GAME_NOT_RUNNING 先檢查，其餘依 SB4 / SZ5 / SX4 交給 SkillSystem；通過後扣該技能的能量（S2）
@@ -280,20 +286,20 @@ ActionResult GameController::submitSkill(const SkillAction& action, TimeMs now) 
     if (board.isFull()) {
         finishByScore();  // W4：摧毀把最後的空格變成已摧毀時同樣結束
     } else {
-        emit stateChanged();
+        events.stateChanged();
     }
     return ActionResult{true, std::nullopt};
 }
 
 ActionResult GameController::reject(PlayerId player, RejectReason reason, std::optional<Pos> pos) {
-    emit actionRejected(player, reason, pos);  // P3：不改變任何狀態
+    events.actionRejected(player, reason, pos);  // P3：不改變任何狀態
     return ActionResult{false, reason};
 }
 
 void GameController::finish(GameStatus result) {
     status = result;
-    emit stateChanged();
-    emit gameOver(status, scores(), boardScores);
+    events.stateChanged();
+    events.gameOver(status, scores(), boardScores);
 }
 
 namespace {

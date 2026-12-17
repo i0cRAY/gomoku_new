@@ -5,21 +5,36 @@
 #include "core/ai_engine.h"
 
 LocalSession::LocalSession(MatchConfig config, PlayerId localPlayer, Clock& clock, QObject* parent)
-    : GameSession(parent), config(config), localPlayer(localPlayer), controller(config), gameClock(clock) {
-    connect(&controller, &GameController::stateChanged, this, &GameSession::stateChanged);
-    connect(&controller, &GameController::actionRejected, this, &GameSession::actionRejected);
-    connect(&controller, &GameController::linesCleared, this, &GameSession::linesCleared);
-    connect(&controller, &GameController::gameOver, this,
-            [this](GameStatus status, std::array<int, 2> scores, std::optional<std::array<int, 2>> boardScores) {
-                gameClock.stop();
-                emit gameOver(status, scores, boardScores);
-            });
-    connect(&controller, &GameController::skillConfirmed, this, [this](PlayerId player) {
-        if (player != this->localPlayer) {
-            emit opponentReady();
-        }
-    });
+    : GameSession(parent),
+      config(config),
+      localPlayer(localPlayer),
+      controller(config, &controllerEvents),
+      gameClock(clock) {
     gameClock.onTick = [this](TimeMs now) { onTick(now); };
+}
+
+void LocalSession::onStateChanged() {
+    emit stateChanged();
+}
+
+void LocalSession::onActionRejected(PlayerId player, RejectReason reason, std::optional<Pos> pos) {
+    emit actionRejected(player, reason, pos);
+}
+
+void LocalSession::onLinesCleared(const std::vector<ClearedLine>& lines) {
+    emit linesCleared(lines);
+}
+
+void LocalSession::onGameOver(GameStatus status, std::array<int, 2> scores,
+                              std::optional<std::array<int, 2>> boardScores) {
+    gameClock.stop();
+    emit gameOver(status, scores, boardScores);
+}
+
+void LocalSession::onSkillConfirmed(PlayerId player) {
+    if (player != localPlayer) {
+        emit opponentReady();
+    }
 }
 
 void LocalSession::onTick(TimeMs now) {

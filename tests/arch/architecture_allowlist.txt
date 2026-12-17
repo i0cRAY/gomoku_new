@@ -4,8 +4,5 @@
 # 修好一項就刪掉那一行；不要為了讓測試通過而新增違規。
 # 違規數 = 不是「接受」的行數，只能減少。
 
-# R5 GameController 輸出埠：Use Case 用 Qt signal 通知事件
-src/app/game_controller.h   QObject                 R5
-
 # 接受的取捨：UI 用 Qt signal 接收 Session 的通知
 src/app/game_session.h      QObject                 接受

@@ -22,22 +22,6 @@ HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network,
     this->network->onOpponentLeft = [this] { onConnectionEnded(true); };
     this->network->onDisconnected = [this] { onConnectionEnded(false); };
 
-    // N4：每次狀態改變就送；tick 造成的變化交給定時快照，除非對局狀態改變
-    connect(&controller, &GameController::stateChanged, this, [this] {
-        if (!inTick) {
-            sendSnapshot();
-        }
-    });
-    connect(&controller, &GameController::linesCleared, this, [this](std::vector<ClearedLine> lines) {
-        this->network->send(LinesClearedMessage{std::move(lines)});  // U11
-    });
-    connect(&controller, &GameController::skillConfirmed, this, [this](PlayerId player) {
-        if (player == kHostColor) {
-            this->network->send(OpponentReadyMessage{});  // S1：只告知已確定，不透露選了什麼
-        }
-    });
-    connect(&controller, &GameController::gameOver, this, [this] { clearRematchFlags(); });
-
     snapshotTimer = clock.createTimer(snapshotInterval, [this] {
         if (isInMatch(status())) {
             sendSnapshot();
@@ -45,6 +29,32 @@ HostSession::HostSession(MatchConfig config, std::unique_ptr<Transport> network,
     });
     snapshotTimer->start();
     sendSnapshot();  // 加入方一連上就看到技能選擇畫面
+}
+
+// N4：每次狀態改變就送；tick 造成的變化交給定時快照，除非對局狀態改變
+void HostSession::onStateChanged() {
+    LocalSession::onStateChanged();
+    if (!inTick) {
+        sendSnapshot();
+    }
+}
+
+void HostSession::onLinesCleared(const std::vector<ClearedLine>& lines) {
+    LocalSession::onLinesCleared(lines);
+    network->send(LinesClearedMessage{lines});  // U11
+}
+
+void HostSession::onSkillConfirmed(PlayerId player) {
+    LocalSession::onSkillConfirmed(player);
+    if (player == kHostColor) {
+        network->send(OpponentReadyMessage{});  // S1：只告知已確定，不透露選了什麼
+    }
+}
+
+void HostSession::onGameOver(GameStatus status, std::array<int, 2> scores,
+                             std::optional<std::array<int, 2>> boardScores) {
+    LocalSession::onGameOver(status, scores, boardScores);
+    clearRematchFlags();
 }
 
 void HostSession::onTick(TimeMs now) {

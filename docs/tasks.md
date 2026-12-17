@@ -370,9 +370,17 @@
         - N5 主機版本不同時發出 `versionMismatch`
         - AR8、AR9 用假的檔案內容測
     - 白名單不變；手動跑人機、本機、開房／加入確認行為不變；打 tag `arch-r4`
-- [ ] **R5 GameController 輸出埠**　規格：design §2.2、§4.6
+- [x] **R5 GameController 輸出埠**　規格：design §2.2、§4.6
     - 純 C++ 的 `GameEvents` 介面取代 GameController 的 signals，由 LocalSession 轉成 Qt signal；`game_controller.h` 不再 include Qt
-    - 白名單刪掉 1 行，只剩「接受」
+    - `src/app/game_events.h`：純 C++ 介面，五個事件（stateChanged、actionRejected、linesCleared、gameOver、skillConfirmed），每個都有空的預設實作
+    - GameController 不再是 QObject，建構子收 `GameEvents*`（只有一個聽眾，nullptr 表示沒人聽），呼叫時機與順序不變
+    - LocalSession 用內部的轉接器 `ControllerEvents : GameEvents`（GameSession 的 signal 和 GameEvents 同名，不能直接繼承）轉給 protected virtual 的 `onStateChanged`、`onActionRejected`、`onLinesCleared`、`onGameOver`、`onSkillConfirmed`，預設轉成 Qt signal；HostSession 覆寫它們取代原本的 connect
+    - ai_arena 改用小的 GameEvents 實作；凍結版本不必改
+    - 測試：
+        - `tests/app/recording_events.h` 記錄事件；原本 connect 到 GameController 的測試改用它，斷言不變
+        - 沒有聽眾時 submit、tick、restart 正常；結束時先 stateChanged 再 gameOver（§4.6）
+        - LocalSession 把五種事件轉成 signal，只有對手的 skillConfirmed 變成 opponentReady
+    - 白名單刪掉 1 行，只剩「接受」；更新 design §2.2、§4.6；打 tag `arch-r5`
 - [ ] **R6 邊界 DTO**（細節到時候提案）　規格：design §2.2、N5
     - `PlayerView` 改帶邊界專用的資料結構，不直接帶 `Board`、`PlayerState`；會改封包格式，要先提案修改 spec 的網路協定版本號
 

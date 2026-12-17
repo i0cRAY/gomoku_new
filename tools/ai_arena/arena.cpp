@@ -10,6 +10,7 @@
 
 #include "app/game_clock.h"
 #include "app/game_controller.h"
+#include "app/game_events.h"
 #include "baseline_ai.h"
 #include "core/ai_engine.h"
 #include "core/config.h"
@@ -17,6 +18,19 @@
 #include "t26/t26_ai.h"
 
 namespace {
+
+// 統計雙方被拒絕的原因（design §4.6 的輸出埠）
+class RejectionCounter : public GameEvents {
+public:
+    RejectionCounter(PlayerId a, ArenaResult& result) : a(a), result(result) {}
+    void actionRejected(PlayerId player, RejectReason reason, std::optional<Pos>) override {
+        ++(player == a ? result.a : result.b).rejections[reason];
+    }
+
+private:
+    PlayerId a;
+    ArenaResult& result;
+};
 
 constexpr TimeMs kTick = GameClock::kTickInterval;  // 和正式程式相同（design §4.7）
 constexpr TimeMs kMatchLimit = 30 * 60 * 1000;  // spec §11：每場模擬時間上限 30 分鐘
@@ -307,11 +321,8 @@ ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
         const std::uint32_t seedA = seeds();
         const std::uint32_t seedB = seeds();
 
-        GameController controller{match};
-        QObject::connect(&controller, &GameController::actionRejected,
-                         [&](PlayerId player, RejectReason reason, std::optional<Pos>) {
-                             ++(player == a ? result.a : result.b).rejections[reason];
-                         });
+        RejectionCounter rejections{a, result};
+        GameController controller{match, &rejections};
         auto aiA = std::make_unique<MeasuredAI>(makeEngine(options.a, a, match, options, seedA), forced, result.a);
         auto aiB = std::make_unique<MeasuredAI>(makeEngine(options.b, b, match, options, seedB), forced, result.b);
         MeasuredAI& watchA = *aiA;

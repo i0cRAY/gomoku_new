@@ -4,6 +4,7 @@
 
 #include "app/game_clock.h"
 #include "app/game_controller.h"
+#include "app/game_events.h"
 #include "app/game_session.h"
 #include "core/clock.h"
 #include "core/config.h"
@@ -30,8 +31,38 @@ public:
 protected:
     virtual void onTick(TimeMs now);  // GameClock 每次 tick 呼叫
 
+    // GameController 的事件（design §4.6 GameEvents）。預設轉成 GameSession 的 Qt signal；
+    // 子類別覆寫時先呼叫這裡，再加上自己的處理
+    virtual void onStateChanged();
+    virtual void onActionRejected(PlayerId, RejectReason, std::optional<Pos>);
+    virtual void onLinesCleared(const std::vector<ClearedLine>&);
+    virtual void onGameOver(GameStatus, std::array<int, 2> scores, std::optional<std::array<int, 2>> boardScores);
+    virtual void onSkillConfirmed(PlayerId);  // 只有對手確定才發 opponentReady（S1、U7）
+
     MatchConfig config;
     PlayerId localPlayer;
+
+private:
+    // GameSession 的 signal 和 GameEvents 的方法同名，所以不直接繼承 GameEvents，改由這個轉接器轉給 on… 方法
+    class ControllerEvents : public GameEvents {
+    public:
+        explicit ControllerEvents(LocalSession& session) : session(session) {}
+        void stateChanged() override { session.onStateChanged(); }
+        void actionRejected(PlayerId p, RejectReason r, std::optional<Pos> pos) override {
+            session.onActionRejected(p, r, pos);
+        }
+        void linesCleared(const std::vector<ClearedLine>& lines) override { session.onLinesCleared(lines); }
+        void gameOver(GameStatus s, std::array<int, 2> scores, std::optional<std::array<int, 2>> boardScores) override {
+            session.onGameOver(s, scores, boardScores);
+        }
+        void skillConfirmed(PlayerId p) override { session.onSkillConfirmed(p); }
+
+    private:
+        LocalSession& session;
+    };
+    ControllerEvents controllerEvents{*this};  // 宣告在 controller 前面，比它先建立、後銷毀
+
+protected:
     GameController controller;
     GameClock gameClock;
 };

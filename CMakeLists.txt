@@ -45,6 +45,7 @@ target_link_libraries(gomoku_platform PUBLIC gomoku_core Qt6::Core)
 add_library(gomoku_app STATIC
     src/app/game_controller.h
     src/app/game_controller.cpp
+    src/app/game_events.h
     src/app/game_clock.h
     src/app/game_clock.cpp
     src/app/local_session.h
