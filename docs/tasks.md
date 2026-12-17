@@ -358,8 +358,18 @@
         - RemoteSession：兩次快照之間依 Clock 推算能量條、對局中定時刷新、結束後停止（E6、§4.9）
         - AR7；QtClock 用真的時間跑一個簡單測試
     - 白名單刪掉 6 行，只剩「接受」
-- [ ] **R4 組裝層抽出**　規格：design §2.2
+- [x] **R4 組裝層抽出**　規格：design §2.1、§2.2、§4.11、M1、M2、M3、N1、N5、N7
     - `SessionFactory` 負責建立 Local／Host／Remote Session，注入 Transport、時鐘與 AI seed；`MainWindow` 只管畫面
+    - 新增 `src/compose`（`gomoku_compose`，不連結 Widgets）；`src/main.cpp` 是組裝根，建立 `QtClock`、`SessionFactory`、`MainWindow`
+    - MainWindow 不再 include `net/`、`platform/`、具體 Session，不再用 `QRandomGenerator`、`QNetworkInterface`、`QHostAddress`；握手（`pendingNetwork`）移到 Factory
+    - 守門測試新增 AR8（compose 不得 include `ui/`）、AR9（ui 不得 include `net/`、`platform/`、具體 Session）
+    - 測試（`tests/compose/`，ManualClock、網路用 port 0）：
+        - M3 兩方都在本機、沒有 AI；M1 handler 裡接上的 `opponentReady` 收得到、AI 是白方
+        - M1 seed 只取一次，和直接 `attachAI` 同一個 seed 的結果相同
+        - N1 開房與加入握手成功、加入方拿到主機設定（N7）；埠被占用、IP 錯誤回傳 false；連不上發出 `connectFailed`；取消後不再交出 Session
+        - N5 主機版本不同時發出 `versionMismatch`
+        - AR8、AR9 用假的檔案內容測
+    - 白名單不變；手動跑人機、本機、開房／加入確認行為不變；打 tag `arch-r4`
 - [ ] **R5 GameController 輸出埠**　規格：design §2.2、§4.6
     - 純 C++ 的 `GameEvents` 介面取代 GameController 的 signals，由 LocalSession 轉成 Qt signal；`game_controller.h` 不再 include Qt
     - 白名單刪掉 1 行，只剩「接受」

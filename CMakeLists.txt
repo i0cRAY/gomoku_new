@@ -58,6 +58,14 @@ add_library(gomoku_app STATIC
 set_target_properties(gomoku_app PROPERTIES AUTOMOC ON)
 target_link_libraries(gomoku_app PUBLIC gomoku_core gomoku_net Qt6::Core)
 
+# 組裝層：建立 Session、NetworkManager，注入時鐘與 AI seed；不得依賴 QtWidgets（design §2.1、§4.11）
+add_library(gomoku_compose STATIC
+    src/compose/session_factory.h
+    src/compose/session_factory.cpp
+)
+set_target_properties(gomoku_compose PROPERTIES AUTOMOC ON)
+target_link_libraries(gomoku_compose PUBLIC gomoku_app gomoku_net gomoku_platform Qt6::Core Qt6::Network)
+
 # 介面層：QtWidgets
 add_library(gomoku_ui STATIC
     src/ui/board_geometry.cpp
@@ -80,7 +88,7 @@ add_library(gomoku_ui STATIC
     resources/silence.qrc
 )
 set_target_properties(gomoku_ui PROPERTIES AUTOMOC ON AUTORCC ON)
-target_link_libraries(gomoku_ui PUBLIC gomoku_app gomoku_platform Qt6::Widgets Qt6::Multimedia)
+target_link_libraries(gomoku_ui PUBLIC gomoku_app gomoku_compose Qt6::Widgets Qt6::Multimedia)
 
 # 主程式
 add_executable(gomoku
@@ -162,6 +170,13 @@ if(BUILD_TESTING)
     target_link_libraries(net_tests PRIVATE gomoku_net gomoku_app GTest::gtest)
     gtest_discover_tests(net_tests)
 
+    add_executable(compose_tests
+        tests/app/main.cpp
+        tests/compose/session_factory_test.cpp
+    )
+    target_link_libraries(compose_tests PRIVATE gomoku_compose GTest::gtest)
+    gtest_discover_tests(compose_tests)
+
     add_executable(ui_tests
         tests/ui/board_geometry_test.cpp
         tests/ui/hud_model_test.cpp
@@ -180,7 +195,7 @@ if(BUILD_TESTING)
     gtest_discover_tests(tools_tests)
     add_test(NAME AiArena.Spec11_RunsFourGames COMMAND ai_arena --games 4)
 
-    # 架構守門測試（design §2.2 AR1–AR6）：掃描 src/ 的 include，對照白名單
+    # 架構守門測試（design §2.2 AR1–AR9）：掃描 src/ 的 include，對照白名單
     add_executable(arch_tests
         tests/arch/include_rules.cpp
         tests/arch/architecture_test.cpp

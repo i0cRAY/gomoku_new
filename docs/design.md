@@ -72,15 +72,18 @@ flowchart TD
 |網路|`src/net`|`src/core`、QtCore、QtNetwork|QtWidgets|
 |控制層|`src/app`|`src/core`、`src/net`、QtCore|QtWidgets|
 |平台|`src/platform`|`src/core`、QtCore|`src/app`、`src/net`、`src/ui`、QtWidgets|
+|組裝|`src/compose`|`src/core`、`src/app`、`src/net`、`src/platform`、QtCore、QtNetwork|`src/ui`、QtWidgets|
 |介面層|`src/ui`|以上全部、QtWidgets|—|
 
 原本的架構圖把 NetworkManager 畫在邏輯層。因為它需要 QtNetwork，實作上獨立放在 `src/net`，好讓 `src/core` 維持完全不依賴 Qt。
 
 這樣分層的好處：`src/core` 是純 C++，時間和亂數都從外部傳入，所以測試完全可以重現，也不需要開視窗。
 
-`src/platform`（`gomoku_platform`）放 core 介面的 Qt 實作，例如 `QtClock`（§4.7）；正式程式由 `src/ui` 組裝時建立，測試可以單獨連結它而不必帶進 QtWidgets。
+`src/platform`（`gomoku_platform`）放 core 介面的 Qt 實作，例如 `QtClock`（§4.7）；正式程式由組裝根建立，測試可以單獨連結它而不必帶進 QtWidgets。
 
-QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku_platform` 沒有連結 `Qt6::Widgets`，include 了也編譯不過。
+`src/compose`（`gomoku_compose`）放 `SessionFactory`（§4.11）：建立 Session、NetworkManager，注入時鐘與 AI seed。組裝根是 `src/main.cpp`：依序建立 `QtClock`、`SessionFactory`、`MainWindow`，宣告順序保證時鐘比 Session 活得久。
+
+QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku_platform`、`gomoku_compose` 沒有連結 `Qt6::Widgets`，include 了也編譯不過。
 
 ### 2.2 Clean Architecture 對照與已知違規
 
@@ -91,7 +94,7 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 |Entities|Board、RuleChecker、EnergyManager、SkillSystem、ZoneMap、AIEngine、PlayerState、PlayerView、設定|`src/core`|
 |Use Cases|GameController|`src/app`|
 |Interface Adapters|LocalSession、HostSession、RemoteSession、protocol、HudModel、MenuModel、BoardInput、BoardGeometry|`src/app`、`src/net`、`src/ui`|
-|Frameworks & Drivers|Qt 畫面元件、NetworkManager、QtClock|`src/ui`、`src/net`、`src/platform`|
+|Frameworks & Drivers|Qt 畫面元件、NetworkManager、QtClock、SessionFactory|`src/ui`、`src/net`、`src/platform`、`src/compose`|
 
 §2.1 只禁止 `src/app` 依賴 QtWidgets。依 Clean Architecture，`src/app`（Use Cases 與 Adapters）也不該直接依賴 Qt 和具體的網路實作，這一條是目標，現有的違規列在白名單裡，由 Phase 8 逐項移除。
 
@@ -105,11 +108,13 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 |AR4|`src/app` 不得 include `ui/`|
 |AR5|`src/app` 不得 include Qt（`<Q…>`）或 `net/`（Clean Architecture 目標）|
 |AR7|`src/platform` 不得 include `app/`、`net/`、`ui/`|
+|AR8|`src/compose` 不得 include `ui/`|
+|AR9|`src/ui` 不得 include `net/`、`platform/`、`app/local_session.h`、`app/host_session.h`、`app/remote_session.h`（組裝交給 `src/compose`）|
 |AR6|違規必須和白名單 `tests/arch/architecture_allowlist.txt` 完全一致：白名單以外的違規失敗；白名單裡已經不存在的違規也失敗，要把那一行刪掉|
 
 白名單每行一項：檔案、被 include 的標頭、預計由哪一項修掉（`R2`–`R5`）或 `接受`。違規數 = 白名單中不是 `接受` 的行數，只能減少。
 
-目前的違規（2026-12，R3 之後共 1 項，另有 1 項接受）：
+目前的違規（2026-12，R4 之後共 1 項，另有 1 項接受）：
 
 |檔案|include|原因|預計|
 |---|---|---|---|
@@ -118,7 +123,6 @@ QtWidgets 的限制由連結設定保證：`gomoku_app`、`gomoku_net`、`gomoku
 
 不靠 include 檢查、另外追蹤的缺口：
 
-- 組裝程式碼（建立 Session、NetworkManager、產生 AI seed）放在 `MainWindow`（R4 SessionFactory）。
 - `PlayerView` 直接帶 `Board`、`PlayerState` 穿過邊界（R6 邊界 DTO，會改封包格式，要先改 spec）。
 
 接受的取捨：`GameSession` 是 `QObject`（UI 用 signal 接收通知最自然）；`protocol` 用 `QJson`（`src/net` 本來就屬於外圈）。
@@ -681,6 +685,44 @@ NetworkManager 只負責連線本身：主機只接受一位對手（握手完�
 - `ScoreBoard`（QWidget）：雙方分數與剩餘時間或目標分數；延長賽中標示「延長賽」與延長賽剩餘時間（U8）。
 - `MainWindow`：主選單（人機 / 開房 / 加入）、設定（回能間隔、比賽模式、顯示 AI 資訊）、技能選擇畫面（spec U7，含回主選單）、對局中的「再來一局」／「回主選單」按鈕與確認視窗（U12）、重開邀請對話框（N9）、結束畫面。
 - UI 收到 `stateChanged` 後呼叫 `viewFor(自己)` 重畫，不自己保存遊戲狀態。
+- `MainWindow` 只管畫面：透過 `SessionFactory`（§4.11）開始一局，只依賴 `GameSession` 介面。
+
+### 4.11 SessionFactory（`src/compose/session_factory.h`）— spec M1、M2、M3、N1、N5、N7（R4）
+
+```cpp
+struct SessionSetup {                       // 交給 UI 的一局
+    std::unique_ptr<GameSession> session;
+    MatchConfig config;                     // 加入方是主機的設定（N7）
+    std::vector<PlayerId> localPlayers;     // M3 兩方；其他模式只有自己
+    std::optional<PlayerId> aiPlayer;       // M1 才有值
+    bool networked = false;                 // M2
+};
+
+class SessionFactory : public QObject {
+public:
+    using SeedSource = std::function<std::uint32_t()>;
+    using ReadyHandler = std::function<void(SessionSetup)>;
+    SessionFactory(Clock&, SeedSource, NetConfig = {}, quint16 port = kDefaultPort, QObject* parent = nullptr);
+
+    void setReadyHandler(ReadyHandler);       // UI 收下 Session、接好 signal
+    void startLocalDev(const MatchConfig&);   // M3：馬上呼叫 handler
+    void startVsAI(const MatchConfig&);       // M1：先呼叫 handler，回來後才 attachAI(White, nextSeed())
+    bool startHost(const MatchConfig&);       // M2、N1：埠被占用時回傳 false；握手完成時呼叫 handler
+    bool startJoin(const QString& address);   // M2、N1：IP 格式錯誤時回傳 false
+    void cancelPending();                     // 取消開房或連線中的等待
+    bool isPending() const;
+    quint16 hostPort() const;                 // 等待畫面要顯示的埠（實際在聽的埠）
+    quint16 port() const;                     // 設定的埠：開房失敗時顯示
+    static QString localAddresses();          // 開房時顯示的本機 IPv4 位址
+signals:
+    void versionMismatch(int hostVersion);    // N5
+    void connectFailed();                     // 加入時連不上主機
+};
+```
+
+- 人機模式先把 Session 交給 UI、handler 回來後才 `attachAI`：AI 在 `attachAI` 裡同步確定技能，UI 必須先接好 `opponentReady`。
+- 握手期間的 `NetworkManager` 由 Factory 持有；握手完成後交給 HostSession／RemoteSession。由 NetworkManager 的 signal 觸發取消時不能馬上刪除它，用 `deleteLater`。
+- 時鐘與 seed 由組裝根注入，測試用 `ManualClock` 與固定 seed。
 
 ---
 
@@ -723,12 +765,14 @@ gomoku-rt/
 │  ├─ net/         # QtNetwork，編成 gomoku_net
 │  ├─ app/         # QtCore，編成 gomoku_app
 │  ├─ platform/    # core 介面的 Qt 實作（QtClock），編成 gomoku_platform
+│  ├─ compose/     # 組裝層（SessionFactory），編成 gomoku_compose
 │  ├─ ui/          # QtWidgets
 │  └─ main.cpp
 ├─ tests/
 │  ├─ core/        # 只連結 gomoku_core
 │  ├─ net/
 │  ├─ app/
+│  ├─ compose/
 │  └─ arch/        # 架構守門測試與白名單（§2.2）
 ├─ tools/
 │  └─ ai_arena/    # AI 對戰跑分工具與凍結的基準 AI（不屬於遊戲本體）

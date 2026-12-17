@@ -11,7 +11,7 @@ namespace arch {
 
 namespace {
 
-enum class Layer { Core, Net, App, Platform, Unrestricted };
+enum class Layer { Core, Net, App, Platform, Compose, Ui, Unrestricted };
 
 constexpr const char* kForbiddenCoreNames[] = {"random_device", "system_clock", "steady_clock",
                                                "high_resolution_clock"};  // AR2
@@ -22,6 +22,8 @@ Layer layerOf(const std::string& path) {
     if (startsWith("src/net/")) return Layer::Net;
     if (startsWith("src/app/")) return Layer::App;
     if (startsWith("src/platform/")) return Layer::Platform;
+    if (startsWith("src/compose/")) return Layer::Compose;
+    if (startsWith("src/ui/")) return Layer::Ui;
     return Layer::Unrestricted;
 }
 
@@ -110,6 +112,14 @@ bool isQt(const Include& inc) { return inc.angled && !inc.header.empty() && inc.
 
 bool isUnder(const Include& inc, const char* dir) { return !inc.angled && inc.header.rfind(dir, 0) == 0; }
 
+// AR9：只有組裝層可以建立的具體 Session
+constexpr const char* kConcreteSessions[] = {"app/local_session.h", "app/host_session.h", "app/remote_session.h"};
+
+bool isConcreteSession(const Include& inc) {
+    return !inc.angled && std::find(std::begin(kConcreteSessions), std::end(kConcreteSessions), inc.header) !=
+                              std::end(kConcreteSessions);
+}
+
 // 這個 include 違反哪一條規則；沒有違反時回傳空字串
 std::string ruleFor(Layer layer, const Include& inc) {
     switch (layer) {
@@ -125,6 +135,12 @@ std::string ruleFor(Layer layer, const Include& inc) {
             break;
         case Layer::Platform:
             if (isUnder(inc, "app/") || isUnder(inc, "net/") || isUnder(inc, "ui/")) return "AR7";
+            break;
+        case Layer::Compose:
+            if (isUnder(inc, "ui/")) return "AR8";
+            break;
+        case Layer::Ui:
+            if (isUnder(inc, "net/") || isUnder(inc, "platform/") || isConcreteSession(inc)) return "AR9";
             break;
         case Layer::Unrestricted:
             break;

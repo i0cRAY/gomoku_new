@@ -133,9 +133,10 @@ TEST(ArchitectureTest, AR5_AppMayIncludeCoreAndApp) {
     EXPECT_TRUE(found.empty());
 }
 
-TEST(ArchitectureTest, AR5_UiHasNoRestrictions) {
+TEST(ArchitectureTest, AR5_UiMayIncludeQtAppInterfacesAndCompose) {
     const auto found = checkSource("src/ui/main_window.cpp",
-                                   "#include <QWidget>\n#include \"net/network_manager.h\"\n#include \"app/local_session.h\"\n");
+                                   "#include <QWidget>\n#include \"app/game_session.h\"\n"
+                                   "#include \"compose/session_factory.h\"\n#include \"core/config.h\"\n");
     EXPECT_TRUE(found.empty());
 }
 
@@ -158,6 +159,42 @@ TEST(ArchitectureTest, AR7_PlatformMayNotIncludeAppNetOrUi) {
 TEST(ArchitectureTest, AR7_PlatformMayIncludeQtAndCore) {
     const auto found = checkSource("src/platform/qt_clock.cpp",
                                    "#include <QTimer>\n#include \"core/clock.h\"\n#include \"platform/qt_clock.h\"\n");
+    EXPECT_TRUE(found.empty());
+}
+
+// ---- AR8：compose 是組裝層，不依賴 ui ----
+
+TEST(ArchitectureTest, AR8_ComposeMayNotIncludeUi) {
+    const auto found = checkSource("src/compose/session_factory.cpp", "#include \"ui/main_window.h\"\n");
+    EXPECT_TRUE(hasViolation(found, "ui/main_window.h", "AR8"));
+}
+
+TEST(ArchitectureTest, AR8_ComposeMayIncludeAppNetPlatformAndQt) {
+    const auto found = checkSource("src/compose/session_factory.cpp",
+                                   "#include <QHostAddress>\n#include \"app/host_session.h\"\n"
+                                   "#include \"net/network_manager.h\"\n#include \"platform/qt_clock.h\"\n"
+                                   "#include \"core/clock.h\"\n#include \"compose/session_factory.h\"\n");
+    EXPECT_TRUE(found.empty());
+}
+
+// ---- AR9：ui 不自己組裝 Session，交給 compose ----
+
+TEST(ArchitectureTest, AR9_UiMayNotIncludeNetPlatformOrConcreteSessions) {
+    const auto found = checkSource("src/ui/main_window.cpp",
+                                   "#include \"net/network_manager.h\"\n#include \"platform/qt_clock.h\"\n"
+                                   "#include \"app/local_session.h\"\n#include \"app/host_session.h\"\n"
+                                   "#include \"app/remote_session.h\"\n");
+    EXPECT_TRUE(hasViolation(found, "net/network_manager.h", "AR9"));
+    EXPECT_TRUE(hasViolation(found, "platform/qt_clock.h", "AR9"));
+    EXPECT_TRUE(hasViolation(found, "app/local_session.h", "AR9"));
+    EXPECT_TRUE(hasViolation(found, "app/host_session.h", "AR9"));
+    EXPECT_TRUE(hasViolation(found, "app/remote_session.h", "AR9"));
+}
+
+TEST(ArchitectureTest, AR9_MainCppIsCompositionRoot) {
+    const auto found = checkSource("src/main.cpp",
+                                   "#include \"platform/qt_clock.h\"\n#include \"compose/session_factory.h\"\n"
+                                   "#include \"ui/main_window.h\"\n");
     EXPECT_TRUE(found.empty());
 }
 

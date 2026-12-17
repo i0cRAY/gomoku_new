@@ -2,17 +2,13 @@
 
 #include <QHBoxLayout>
 #include <QInputDialog>
-#include <QNetworkInterface>
-#include <QRandomGenerator>
 #include <QStatusBar>
 #include <QShortcut>
 #include <QVBoxLayout>
 
 #include <algorithm>
 
-#include "app/host_session.h"
-#include "app/local_session.h"
-#include "app/remote_session.h"
+#include "core/messages.h"
 #include "ui/board_overlay.h"
 #include "ui/hud_model.h"
 #include "ui/menu_model.h"
@@ -35,21 +31,10 @@ void scaleFont(QWidget* widget, int scale) {
     widget->setFont(font);
 }
 
-// 開房時顯示給對手輸入的本機 IPv4 位址
-QString localAddresses() {
-    QStringList result;
-    for (const QHostAddress& address : QNetworkInterface::allAddresses()) {
-        if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback()) {
-            result << address.toString();
-        }
-    }
-    return result.isEmpty() ? QStringLiteral("127.0.0.1") : result.join(QStringLiteral("、"));
-}
-
 }  // namespace
 
-MainWindow::MainWindow(QWidget* parent)
-    : QMainWindow(parent), pages(new QStackedWidget), skillPage(new SkillSelectView(config.skill)) {
+MainWindow::MainWindow(SessionFactory& factory, QWidget* parent)
+    : QMainWindow(parent), factory(factory), pages(new QStackedWidget), skillPage(new SkillSelectView(config.skill)) {
     menuPage = buildMenuPage();
     gamePage = buildGamePage();
     waitPage = buildWaitPage();
@@ -75,6 +60,21 @@ MainWindow::MainWindow(QWidget* parent)
 
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     connect(escape, &QShortcut::activated, this, &MainWindow::cancelTargeting);  // U3
+
+    factory.setReadyHandler([this](SessionSetup setup) { startSession(std::move(setup)); });
+    connect(&factory, &SessionFactory::versionMismatch, this, [this](int hostVersion) {
+        pages->setCurrentWidget(menuPage);
+        QMessageBox::warning(this, QStringLiteral("加入"),
+                             QStringLiteral("協定版本不同（主機 %1，本機 %2），無法連線。").arg(hostVersion).arg(kProtocolVersion));  // N5
+    });
+    connect(&factory, &SessionFactory::connectFailed, this, [this] {
+        pages->setCurrentWidget(menuPage);
+        QMessageBox::warning(this, QStringLiteral("加入"), QStringLiteral("無法連線到 %1。").arg(lastJoinAddress));
+    });
+}
+
+MainWindow::~MainWindow() {
+    factory.setReadyHandler(nullptr);  // Factory 比視窗活得久，不能再呼叫回來
 }
 
 QWidget* MainWindow::buildMenuPage() {
@@ -192,7 +192,7 @@ QWidget* MainWindow::buildWaitPage() {
     cancel->setFixedWidth(kMenuButtonWidth);
     layout->addWidget(cancel, 0, Qt::AlignCenter);
     connect(cancel, &QPushButton::clicked, this, [this] {
-        cancelWaiting();
+        factory.cancelPending();
         pages->setCurrentWidget(menuPage);
     });
     return page;
@@ -215,52 +215,22 @@ MatchConfig MainWindow::configFromMenu() const {
 }
 
 void MainWindow::startVsAI() {
-    config = configFromMenu();
-    // E5：只顯示自己的資訊；開啟 M1a 時另外顯示 AI 的唯讀 HUD（U10）
-    blackHud->setTitle(config.showAiInfo ? QStringLiteral("你（黑方）") : QString());
-    blackHud->show();
-    whiteHud->setTitle(QStringLiteral("AI（白方）"));
-    whiteHud->setReadOnly(true);
-    whiteHud->setVisible(config.showAiInfo);
-    startSession({PlayerId::Black}, std::make_unique<LocalSession>(config, PlayerId::Black, clock));
-    aiPlayer = PlayerId::White;
-    // 先讓技能選擇畫面就緒，AI 確定時才看得到「對手已準備」
-    auto* local = static_cast<LocalSession*>(session.get());
-    local->attachAI(PlayerId::White, QRandomGenerator::global()->generate());
+    factory.startVsAI(configFromMenu());  // M1：玩家為黑方，AI 為白方
 }
 
 void MainWindow::startLocalDev() {
-    config = configFromMenu();
-    blackHud->setTitle(QStringLiteral("黑方（左鍵、Q）"));
-    blackHud->show();
-    whiteHud->setTitle(QStringLiteral("白方（右鍵、P）"));
-    whiteHud->setReadOnly(false);
-    whiteHud->setSkillKey(QKeySequence(Qt::Key_P));
-    whiteHud->show();  // M3：HUD 同時顯示雙方（E5 的例外）
-    startSession({PlayerId::Black, PlayerId::White}, std::make_unique<LocalSession>(config, PlayerId::Black, clock));
+    factory.startLocalDev(configFromMenu());  // M3
 }
 
 void MainWindow::startHost() {
-    config = configFromMenu();
-    config.showAiInfo = false;  // M1a 只用在人機對戰
-    auto network = std::make_unique<NetworkManager>();
-    if (!network->host(config, kDefaultPort)) {
+    if (!factory.startHost(configFromMenu())) {
         QMessageBox::warning(this, QStringLiteral("開房"),
-                             QStringLiteral("無法在埠 %1 開房，可能已有其他程式在使用。").arg(kDefaultPort));
+                             QStringLiteral("無法在埠 %1 開房，可能已有其他程式在使用。").arg(factory.port()));
         return;
     }
-    connect(network.get(), &NetworkManager::connected, this, [this] {
-        auto ready = std::move(pendingNetwork);
-        ready->disconnect(this);
-        blackHud->setTitle(QStringLiteral("你（黑方）"));
-        blackHud->show();
-        whiteHud->hide();  // E5：看不到對手的資訊
-        const TimeMs snapshotInterval = ready->netConfig().snapshotInterval;  // N4
-        startSession({HostSession::kHostColor},
-                     std::make_unique<HostSession>(config, std::move(ready), snapshotInterval, clock), true);
-    });
-    pendingNetwork = std::move(network);
-    waitLabel->setText(QStringLiteral("等待對手加入…\n\n本機 IP：%1\n埠：%2").arg(localAddresses()).arg(kDefaultPort));
+    waitLabel->setText(QStringLiteral("等待對手加入…\n\n本機 IP：%1\n埠：%2")
+                           .arg(SessionFactory::localAddresses())
+                           .arg(factory.hostPort()));
     pages->setCurrentWidget(waitPage);
 }
 
@@ -272,64 +242,59 @@ void MainWindow::startJoin() {
     if (!ok || text.isEmpty()) {
         return;
     }
-    QHostAddress address;
-    if (!address.setAddress(text)) {
+    if (!factory.startJoin(text)) {
         QMessageBox::warning(this, QStringLiteral("加入"), QStringLiteral("「%1」不是正確的 IP 位址。").arg(text));
         return;
     }
     lastJoinAddress = text;
-    auto network = std::make_unique<NetworkManager>();
-    connect(network.get(), &NetworkManager::connected, this, [this](MatchConfig hostConfig, PlayerId color) {
-        auto ready = std::move(pendingNetwork);
-        ready->disconnect(this);
-        config = hostConfig;  // N7：設定由主機決定
-        blackHud->hide();     // E5：看不到對手的資訊
-        whiteHud->setTitle(QStringLiteral("你（白方）"));
-        whiteHud->setReadOnly(false);
-        whiteHud->setSkillKey(QKeySequence(Qt::Key_Q));  // U4
-        whiteHud->show();
-        startSession({color}, std::make_unique<RemoteSession>(config, color, std::move(ready), clock), true);
-    });
-    connect(network.get(), &NetworkManager::versionMismatch, this, [this](int hostVersion) {
-        cancelWaiting();
-        pages->setCurrentWidget(menuPage);
-        QMessageBox::warning(this, QStringLiteral("加入"),
-                             QStringLiteral("協定版本不同（主機 %1，本機 %2），無法連線。").arg(hostVersion).arg(kProtocolVersion));  // N5
-    });
-    connect(network.get(), &NetworkManager::disconnected, this, [this, text] {
-        cancelWaiting();
-        pages->setCurrentWidget(menuPage);
-        QMessageBox::warning(this, QStringLiteral("加入"), QStringLiteral("無法連線到 %1。").arg(text));
-    });
-    pendingNetwork = std::move(network);
-    pendingNetwork->join(address, kDefaultPort);
     waitLabel->setText(QStringLiteral("正在連線到 %1…").arg(text));
     pages->setCurrentWidget(waitPage);
 }
 
-// 由 NetworkManager 的 signal 呼叫時不能馬上刪除它，所以用 deleteLater
-void MainWindow::cancelWaiting() {
-    if (!pendingNetwork) {
-        return;
+// HUD 依模式顯示（E5：只顯示自己的資訊；M1a、M3 例外）
+void MainWindow::setupHuds() {
+    if (isLocalDev()) {
+        blackHud->setTitle(QStringLiteral("黑方（左鍵、Q）"));
+        blackHud->show();
+        whiteHud->setTitle(QStringLiteral("白方（右鍵、P）"));
+        whiteHud->setReadOnly(false);
+        whiteHud->setSkillKey(QKeySequence(Qt::Key_P));
+        whiteHud->show();  // M3：HUD 同時顯示雙方（E5 的例外）
+    } else if (aiPlayer) {
+        // 開啟 M1a 時另外顯示 AI 的唯讀 HUD（U10）
+        blackHud->setTitle(config.showAiInfo ? QStringLiteral("你（黑方）") : QString());
+        blackHud->show();
+        whiteHud->setTitle(QStringLiteral("AI（白方）"));
+        whiteHud->setReadOnly(true);
+        whiteHud->setVisible(config.showAiInfo);
+    } else if (primary == PlayerId::Black) {  // 區網主機
+        blackHud->setTitle(QStringLiteral("你（黑方）"));
+        blackHud->show();
+        whiteHud->hide();  // E5：看不到對手的資訊
+    } else {  // 區網加入方
+        blackHud->hide();  // E5：看不到對手的資訊
+        whiteHud->setTitle(QStringLiteral("你（白方）"));
+        whiteHud->setReadOnly(false);
+        whiteHud->setSkillKey(QKeySequence(Qt::Key_Q));  // U4
+        whiteHud->show();
     }
-    pendingNetwork->disconnect(this);
-    pendingNetwork->close();
-    pendingNetwork.release()->deleteLater();
 }
 
-void MainWindow::startSession(std::vector<PlayerId> players, std::unique_ptr<GameSession> newSession, bool network) {
-    localPlayers = std::move(players);
+void MainWindow::startSession(SessionSetup setup) {
+    config = setup.config;  // 加入方用主機的設定（N7）
+    localPlayers = std::move(setup.localPlayers);
     primary = localPlayers.front();
-    aiPlayer.reset();
+    aiPlayer = setup.aiPlayer;
     lastConfirmed.clear();
     lastStatus.reset();
-    networked = network;
+    networked = setup.networked;
     notice.clear();
+    setupHuds();
     blackHud->setConfig(config);
     whiteHud->setConfig(config);
     board->setZoneDuration(config.skill.zoneDuration);
 
-    session = std::move(newSession);
+    session = std::move(setup.session);
     connect(session.get(), &GameSession::stateChanged, this, &MainWindow::refresh);
     connect(session.get(), &GameSession::linesCleared, board, &BoardView::flashCleared);  // U11
     connect(session.get(), &GameSession::actionRejected, this, &MainWindow::onRejected);
@@ -383,7 +348,7 @@ void MainWindow::backToMenu() {
         rematchDialog->close();
     }
     session.reset();
-    cancelWaiting();
+    factory.cancelPending();
     networked = false;
     notice.clear();
     statusBar()->clearMessage();
