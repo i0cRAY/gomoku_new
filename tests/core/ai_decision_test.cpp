@@ -1320,3 +1320,166 @@ TEST(AIDecisionTest, A18_WindowFollowsDecisionTiming) {
     EXPECT_EQ(fixed.decide(viewOf(spec)), std::nullopt);
 }
 
+// ---- A21、A22：比分與剩餘時間（spec §8.8） ----
+
+namespace {
+
+// 上方黑方活二（下了成活三，進攻 1000）、下方白方活二（防守 1000 × w）：w < 1 時進攻，w > 1 時防守
+PlayerView attackOrDefendView(int ownScore, int opponentScore) {
+    PlayerView v = viewOf({{"", "", "", "......XX", "", "", "", "", "", "", "", "......OO"}});
+    v.mode = MatchMode::TimeLimit;
+    v.timeRemaining = 60000;
+    v.scores = {ownScore, opponentScore};
+    return v;
+}
+
+bool defends(AIEngine ai, const PlayerView& view) {
+    const auto pos = placedAt(ai.decide(view));
+    EXPECT_TRUE(pos.has_value());
+    return pos && pos->y >= 9;
+}
+
+AIEngine engineOf(const MatchConfig& match) {
+    return AIEngine(PlayerId::Black, match, 1);
+}
+
+// 延長賽剩 3 秒、同分；能量 1：A15 會保留，A17、A18 也不成立，只有 A22 或必須擋的棋會下
+PlayerView overtimeView(ViewSpec spec, TimeMs remaining = 3000) {
+    spec.energy = 1;
+    PlayerView v = viewOf(spec);
+    v.mode = MatchMode::TimeLimit;
+    v.overtime = true;
+    v.timeRemaining = remaining;
+    v.scores = {10, 10};
+    return v;
+}
+
+const auto kExtendsPair = [] { return cells({{2, 7}, {5, 7}}); };  // "...XX..." 變成連三
+
+}  // namespace
+
+TEST(AIDecisionTest, A21_DefaultValues) {
+    const AIConfig config;
+    EXPECT_DOUBLE_EQ(config.leadingDefenseWeight, 1.2);
+    EXPECT_DOUBLE_EQ(config.trailingDefenseWeight, 0.5);
+    EXPECT_EQ(config.scoreGap, 5);
+}
+
+TEST(AIDecisionTest, A21_DefendsWhenLeadingByFive) {
+    EXPECT_FALSE(defends(engine(), attackOrDefendView(10, 10)));
+    EXPECT_FALSE(defends(engine(), attackOrDefendView(14, 10)));
+    EXPECT_TRUE(defends(engine(), attackOrDefendView(15, 10)));
+}
+
+TEST(AIDecisionTest, A21_UsesTrailingWeightWhenBehindByFive) {
+    MatchConfig match;
+    match.ai.trailingDefenseWeight = 1.5;  // 用反方向的值，才看得出換了權重
+    EXPECT_FALSE(defends(engineOf(match), attackOrDefendView(10, 14)));
+    EXPECT_TRUE(defends(engineOf(match), attackOrDefendView(10, 15)));
+}
+
+TEST(AIDecisionTest, A21_ValuesComeFromConfig) {
+    MatchConfig match;
+    match.ai.scoreGap = 2;
+    EXPECT_TRUE(defends(engineOf(match), attackOrDefendView(12, 10)));
+    match.ai.leadingDefenseWeight = 0.7;
+    EXPECT_FALSE(defends(engineOf(match), attackOrDefendView(12, 10)));
+}
+
+TEST(AIDecisionTest, A21_AppliesInOvertimeButNotInScoreMode) {
+    PlayerView view = attackOrDefendView(15, 10);
+    view.overtime = true;
+    EXPECT_TRUE(defends(engine(), view));
+    view.overtime = false;
+    view.mode = MatchMode::ScoreTarget;
+    view.targetScore = 20;
+    EXPECT_FALSE(defends(engine(), view));
+}
+
+TEST(AIDecisionTest, A21_ReturnsToDefaultWhenGapCloses) {
+    AIEngine ai = engine();
+    const auto first = placedAt(ai.decide(attackOrDefendView(15, 10)));
+    PlayerView later = attackOrDefendView(15, 14);
+    later.now += kReaction;
+    const auto second = placedAt(ai.decide(later));
+    ASSERT_TRUE(first && second);
+    EXPECT_GE(first->y, 9);
+    EXPECT_LE(second->y, 5);
+}
+
+TEST(AIDecisionTest, A22_ExtendsRunInLastThreeSecondsOfTiedOvertime) {
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(rowSpec("...XX..."))), kExtendsPair()));
+    EXPECT_EQ(engine().decide(overtimeView(rowSpec("...XX..."), 3001)), std::nullopt);
+}
+
+TEST(AIDecisionTest, A22_OnlyInTiedOvertimeOfTimedMode) {
+    PlayerView regular = overtimeView(rowSpec("...XX..."));
+    regular.overtime = false;
+    EXPECT_EQ(engine().decide(regular), std::nullopt);
+    PlayerView leading = overtimeView(rowSpec("...XX..."));
+    leading.scores = {11, 10};
+    EXPECT_EQ(engine().decide(leading), std::nullopt);
+    PlayerView scoreMode = overtimeView(rowSpec("...XX..."));
+    scoreMode.mode = MatchMode::ScoreTarget;
+    EXPECT_EQ(engine().decide(scoreMode), std::nullopt);
+}
+
+TEST(AIDecisionTest, A22_PicksLargestGain) {
+    // 第 2 列兩端被擋，補中間變成連四（+2），但不能成五；第 7 列變成連三只有 +1
+    const ViewSpec spec{{"", "", "OXX.XO", "", "", "", "", "...XX..."}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(spec)), cells({{3, 2}})));
+}
+
+TEST(AIDecisionTest, A22_BreaksTiesByScore) {
+    // 兩列都是 +1，第 2 列被擋死，A10 較低
+    const ViewSpec spec{{"", "", "OXX.O", "", "", "", "", "...XX..."}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(spec)), kExtendsPair()));
+}
+
+TEST(AIDecisionTest, A22_ExcludesOpponentZones) {
+    ViewSpec spec = rowSpec("...XX...");
+    spec.zones = {{2, 7}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(spec)), cells({{5, 7}})));
+    spec.zones = {{2, 7}, {5, 7}};
+    EXPECT_EQ(engine().decide(overtimeView(spec)), std::nullopt);
+}
+
+TEST(AIDecisionTest, A22_FallsThroughWithoutGain) {
+    EXPECT_EQ(engine().decide(overtimeView(rowSpec("...X...."))), std::nullopt);
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(rowSpec("...OOO..."))), cells({{2, 7}, {6, 7}})));  // A7
+}
+
+TEST(AIDecisionTest, A22_ComesBeforeA20AndA7) {
+    const ViewSpec spec{{"", "", "...OOO...", "", "", "", "", "...XX..."}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(spec)), kExtendsPair()));
+}
+
+TEST(AIDecisionTest, A22_ComesAfterA4AndA5) {
+    const ViewSpec five{{"", "", "OXXXX....", "", "", "", "", "...XX..."}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(five)), cells({{5, 2}})));
+    const ViewSpec threat{{"", "", "XOOOO....", "", "", "", "", "...XX..."}};
+    EXPECT_TRUE(placedIn(engine().decide(overtimeView(threat)), cells({{5, 2}})));
+}
+
+TEST(AIDecisionTest, A22_ComesAfterA19) {
+    // (3,2) 能增加 3 分（橫向連四、直向連三），連續衝四的第一子 (4,7) 只增加 2 分
+    ViewSpec spec = ownFourThree();
+    spec.rows[0] = "...X";
+    spec.rows[1] = "...X";
+    spec.rows[2] = "OXX.XO";
+    spec.rows[3] = "...O";
+    PlayerView view = overtimeView(spec);
+    view.self.energy = 3;
+    EXPECT_TRUE(placedIn(engine().decide(view), cells({{4, 7}})));
+    view.self.energy = 2;  // 不夠連續衝四
+    EXPECT_TRUE(placedIn(engine().decide(view), cells({{3, 2}})));
+}
+
+TEST(AIDecisionTest, A22_ValuesComeFromConfig) {
+    MatchConfig match;
+    match.ai.boardScoreWindow = 1000;
+    EXPECT_EQ(engineOf(match).decide(overtimeView(rowSpec("...XX..."), 1001)), std::nullopt);
+    EXPECT_TRUE(placedIn(engineOf(match).decide(overtimeView(rowSpec("...XX..."), 1000)), kExtendsPair()));
+    match.boardScore.three = 0;  // W11
+    EXPECT_EQ(engineOf(match).decide(overtimeView(rowSpec("...XX..."), 1000)), std::nullopt);
+}

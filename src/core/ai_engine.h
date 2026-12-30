@@ -16,7 +16,7 @@
 // 棋型（spec §8.2），由強到弱
 enum class Pattern { Five, OpenFour, Four, OpenThree, Three, OpenTwo, Two, None };
 
-// AI 引擎（spec A1–A20）。亂數使用以 seed 初始化的 std::mt19937（A11）
+// AI 引擎（spec A1–A22）。亂數使用以 seed 初始化的 std::mt19937（A11）
 class AIEngine : public AIPlayer {
 public:
     static constexpr int kDirectionCount = 4;  // 橫、直、右下斜、右上斜
@@ -49,6 +49,8 @@ private:
         bool operator<(const Threat& other) const;
     };
 
+    double weightFor(const PlayerView&) const;                // A21：這次決策的 w
+    std::optional<Pos> boardScoreMove(const PlayerView&, const std::vector<Pos>& zones);  // A22
     double sideScore(const Board&, Pos, PlayerId) const;
     int potential(const Board&, Pos, PlayerId) const;  // A10 連線潛力；pos 必須是空格
     bool canPlace(const PlayerView&) const;
@@ -88,7 +90,13 @@ private:
     DecisionTiming decisionTiming;  // spec A2
     TimeMs regenInterval;  // spec §4：A16 計算自己下一格能量何時回來
     TimeMs placeCooldown;  // spec §5
-    double defenseWeight;
+    double defenseWeight;  // spec A10：這次決策用的 w，由 weightFor 選定
+    double evenDefenseWeight;
+    double leadingDefenseWeight;  // spec A21
+    double trailingDefenseWeight;
+    int scoreGap;
+    TimeMs boardScoreWindow;            // spec A22
+    BoardScoreConfig boardScoreConfig;  // spec W11
     std::mt19937 rng;
     PatternScores scores;
     SkillConfig skills;  // spec S2 各技能的消耗、SB3 炸彈範圍、SX2 摧毀範圍

@@ -6,6 +6,8 @@
 #include <iterator>
 #include <vector>
 
+#include "core/rule_checker.h"
+
 namespace {
 
 struct Direction {
@@ -141,6 +143,12 @@ AIEngine::AIEngine(PlayerId self, const MatchConfig& match, std::uint32_t seed)
       regenInterval(match.regenInterval),
       placeCooldown(match.placeCooldown),
       defenseWeight(match.ai.defenseWeight),
+      evenDefenseWeight(match.ai.defenseWeight),
+      leadingDefenseWeight(match.ai.leadingDefenseWeight),
+      trailingDefenseWeight(match.ai.trailingDefenseWeight),
+      scoreGap(match.ai.scoreGap),
+      boardScoreWindow(match.ai.boardScoreWindow),
+      boardScoreConfig(match.boardScore),
       rng(seed),
       scores(match.ai.scores),
       skills(match.skill),
@@ -174,6 +182,7 @@ std::optional<Action> AIEngine::decide(const PlayerView& view) {
         return std::nullopt;  // A2
     }
     wantedToPlace = false;
+    defenseWeight = weightFor(view);
     const std::optional<Action> action = chooseAction(view);
     nextDecision = view.now + reactionTime;  // 不行動也算一次決策
     if (!action && wantedToPlace) {
@@ -184,7 +193,7 @@ std::optional<Action> AIEngine::decide(const PlayerView& view) {
     return action;
 }
 
-// 決策優先順序 A4 → A5 → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
+// 決策優先順序 A4 → A5 → A6（含 A16）→ A19 → A22 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
 // 任何下子動作在不能下子時都改為本次不行動。所有「下在某格」的候選都先排除對手的禁區（A5a）
 std::optional<Action> AIEngine::chooseAction(const PlayerView& view) {
     const Board& board = view.board;
@@ -226,6 +235,10 @@ std::optional<Action> AIEngine::chooseAction(const PlayerView& view) {
             return place(highestScoreRandomTie(board, firstMoves));
         }
         chargeForVcf = true;
+    }
+    // A22：延長賽快結束且同分時搶盤面分（不受 A15 限制）
+    if (const auto move = boardScoreMove(view, zones)) {
+        return place(move);
     }
     // A20：對手的連續衝四，對手推算能量夠時才擋
     const std::vector<Pos> ownZoneCells = ownZones(view);
@@ -279,6 +292,48 @@ int AIEngine::patternScore(Pattern pattern, const PatternScores& scores) {
         case Pattern::None: return 0;
     }
     return 0;
+}
+
+// A21：限時模式（含延長賽）領先時偏防守、落後時偏進攻；達分模式不調整
+double AIEngine::weightFor(const PlayerView& view) const {
+    if (view.mode != MatchMode::TimeLimit) {
+        return evenDefenseWeight;
+    }
+    const int lead =
+        view.scores[static_cast<std::size_t>(self)] - view.scores[static_cast<std::size_t>(opponent(self))];
+    if (lead >= scoreGap) {
+        return leadingDefenseWeight;
+    }
+    return lead <= -scoreGap ? trailingDefenseWeight : evenDefenseWeight;
+}
+
+// A22：自己的盤面分（W11）增加最多的格子。自己下子不會改變對手的盤面分，所以只比較自己的
+std::optional<Pos> AIEngine::boardScoreMove(const PlayerView& view, const std::vector<Pos>& zones) {
+    const bool tied = view.scores[0] == view.scores[1];
+    if (view.mode != MatchMode::TimeLimit || !view.overtime || !tied || view.timeRemaining > boardScoreWindow) {
+        return std::nullopt;
+    }
+    Board after = view.board;
+    int bestScore = RuleChecker::boardScore(after, self, boardScoreConfig);  // 至少要比現在高
+    std::vector<Pos> best;
+    for (int y = 0; y < Board::kSize; ++y) {
+        for (int x = 0; x < Board::kSize; ++x) {
+            const Pos p{x, y};
+            if (!after.isEmpty(p) || contains(zones, p)) {
+                continue;
+            }
+            after.set(p, stoneOf(self));
+            const int s = RuleChecker::boardScore(after, self, boardScoreConfig);
+            after.set(p, Cell::Empty);
+            if (s > bestScore) {
+                best = {p};
+                bestScore = s;
+            } else if (s == bestScore && !best.empty()) {
+                best.push_back(p);
+            }
+        }
+    }
+    return highestScoreRandomTie(view.board, best);
 }
 
 double AIEngine::score(const Board& board, Pos pos) const {

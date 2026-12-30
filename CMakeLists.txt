@@ -115,6 +115,9 @@ add_library(ai_arena_lib STATIC
     tools/ai_arena/t31/t31_ai.cpp
     tools/ai_arena/t31/opponent_model.cpp
     tools/ai_arena/t31/threat_search.cpp
+    tools/ai_arena/t32/t32_ai.cpp
+    tools/ai_arena/t32/opponent_model.cpp
+    tools/ai_arena/t32/threat_search.cpp
     tools/ai_arena/arena.cpp
 )
 target_include_directories(ai_arena_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/ai_arena)

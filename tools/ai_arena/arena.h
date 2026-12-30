@@ -11,8 +11,8 @@
 
 // AI 對戰跑分（spec §11、design §4.8）：A、B 兩個 AI 用 GameController 對戰，統計 A 方的勝率
 
-// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25、t26、t27、t30、t31：凍結的 T25AI（T26a）、T26AI（T27）、T27AI（T29）、T30AI（T31）、T31AI（T32）
-enum class ArenaEngine { New, Baseline, T25, T26, T27, T30, T31 };
+// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25、t26、t27、t30、t31、t32：凍結的 T25AI（T26a）、T26AI（T27）、T27AI（T29）、T30AI（T31）、T31AI（T32）、T32AI（T33）
+enum class ArenaEngine { New, Baseline, T25, T26, T27, T30, T31, T32 };
 enum class ArenaSkill { None, Random, Dominate, Destroy };  // none：雙方都不用技能（AIConfig::useSkills = false）
 
 struct ArenaOptions {
