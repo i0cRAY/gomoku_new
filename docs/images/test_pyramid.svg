@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1246 800" width="1246" height="800" font-family="'Noto Sans CJK TC', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" text-anchor="middle">
+  <rect width="1246" height="800" fill="#151515"/>
+
+  <!-- 手動 E2E -->
+  <rect x="303" y="32" width="640" height="132" rx="6" fill="#46443f" stroke="#8a8780" stroke-width="1.5"/>
+  <text x="623" y="78" font-size="27" fill="#ebe9e3">手動 E2E</text>
+  <text x="623" y="114" font-size="20" fill="#cac7c0">完整流程：主選單 → 技能選擇 → 對局 → 結束 → 再來一局</text>
+  <text x="623" y="144" font-size="20" fill="#cac7c0">本機、人機、區網三種模式 + 畫面、音效（手動清單 A／B／C）</text>
+
+  <!-- 系統／冒煙 -->
+  <rect x="203" y="182" width="840" height="132" rx="6" fill="#0a4b3f" stroke="#2fa785" stroke-width="1.5"/>
+  <text x="623" y="228" font-size="27" fill="#d2ece2">系統／冒煙　3</text>
+  <text x="623" y="264" font-size="20" fill="#5fcfa5">AI 對 AI 打完整局，直接呼叫 GameController（不含 UI）</text>
+  <text x="623" y="294" font-size="20" fill="#5fcfa5">限時、達分各 50 場 · ai_arena 執行檔每模式 4 場</text>
+
+  <!-- 整合測試 -->
+  <rect x="118" y="332" width="1010" height="120" rx="6" fill="#0a4b3f" stroke="#2fa785" stroke-width="1.5"/>
+  <text x="623" y="380" font-size="27" fill="#d2ece2">整合測試　202</text>
+  <text x="623" y="418" font-size="20" fill="#5fcfa5">app 159（GameController 流程）· net 43（本機 TCP）</text>
+
+  <!-- 單元測試 -->
+  <rect x="33" y="470" width="1180" height="120" rx="6" fill="#0a4b3f" stroke="#2fa785" stroke-width="1.5"/>
+  <text x="623" y="518" font-size="27" fill="#d2ece2">單元測試　389</text>
+  <text x="623" y="556" font-size="20" fill="#5fcfa5">core 299（規則、AI）· ui model 68 · tools 22</text>
+
+  <text x="623" y="640" font-size="22" fill="#cccccc">越往下：越快、越穩、失敗時越容易找到原因</text>
+  <text x="623" y="682" font-size="22" fill="#cccccc">越往上：越慢、越接近玩家的真實體驗</text>
+  <text x="623" y="720" font-size="18" fill="#8f8f8f">AI 強度另用 ai_arena 每模式 400 場跑分（spec §11），不在 ctest 內</text>
+
+  <rect x="355" y="748" width="28" height="28" rx="5" fill="#0a4b3f" stroke="#2fa785" stroke-width="1.5"/>
+  <text x="397" y="770" font-size="22" fill="#cccccc" text-anchor="start">自動化（ctest 共 594）</text>
+  <rect x="735" y="748" width="28" height="28" rx="5" fill="#46443f" stroke="#8a8780" stroke-width="1.5"/>
+  <text x="777" y="770" font-size="22" fill="#cccccc" text-anchor="start">手動</text>
+</svg>
