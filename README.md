@@ -111,7 +111,7 @@ cmake --build build-release -j --target ai_arena
 |`--seed S`|亂數種子，同樣的參數一定得到同樣的結果|1|
 |`--skill`|`none`（雙方都不用技能、不保留能量）、`random`、`dominate`、`destroy`|`none`|
 |`--a`、`--b`|`new`、`baseline`、`t25`、`t26` 或 `t27`|A 為 `new`、B 為 `baseline`|
-|`--reserve R`|`new` 的保留能量（spec A15），用來比較不同的 R|`AIConfig` 的預設值|
+|`--reserve R`|`new` 改用固定的保留能量 R，不看對手能量（spec A15）|不指定：依推算的對手能量調整|
 |`--reaction N`|`new` 的反應時間（毫秒，spec A2）|`AIConfig` 的預設值|
 |`--timing`|`new` 的決策時機（spec A2）：`fixed`（照反應時間）、`cooldown`（想下子但下子間隔未過時，提早到下子間隔結束）、`ready`（另外能量不足時提早到下一格能量回來）|`AIConfig` 的預設值（`ready`，T27）|
 |`--vcf-margin M`|`new` 擋對手連續衝四的門檻（spec A20：對手推算能量 ≥ L₀ − M 才擋；很大的值等於一律擋）|`AIConfig` 的預設值|

@@ -35,8 +35,10 @@ bool finished(GameStatus s) {
 
 class AIControllerTest : public ::testing::Test {
 protected:
-    // 技能消耗設為 0：AI 不必保留能量（A9a），開局就會下子，方便測接線與出手節奏
+    // 保留能量固定為 2（不看對手，A15）、技能消耗 0：開局 3 格就會下子，方便測接線與出手節奏
     AIControllerTest() {
+        config.ai.reserveEnergy = 2;
+        config.ai.reserveMax = 2;
         config.skill.bombCost = 0;
         config.skill.dominateCost = 0;
         config.skill.destroyCost = 0;

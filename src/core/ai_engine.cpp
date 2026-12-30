@@ -146,7 +146,9 @@ AIEngine::AIEngine(PlayerId self, const MatchConfig& match, std::uint32_t seed)
       skills(match.skill),
       destroyMinGain(match.ai.destroyMinGain),
       useSkills(match.ai.useSkills),
+      reserveLead(match.ai.reserveLead),
       reserveEnergy(match.ai.reserveEnergy),
+      reserveMax(match.ai.reserveMax),
       countOpponentDestroy(match.ai.countOpponentDestroy),
       vcfMaxDepth(match.ai.vcfMaxDepth),
       vcfNodeLimit(match.ai.vcfNodeLimit),
@@ -336,10 +338,12 @@ bool AIEngine::skillReadyWithSpare(const PlayerView& view, SkillId skill) const 
     return skillReady(view, skill) && view.self.energy >= skills.costOf(skill) + kPlaceEnergy;
 }
 
-// A15：下子後能量 ≥ 保留能量 R；技能還能用時 R 至少是技能消耗（摧毀已用過或不用技能時不考慮）
+// A15：下子後能量 ≥ 保留能量 R，R 比推算的對手能量（A14）多 reserveLead，限制在下限與上限之間；
+// 技能還能用時 R 至少是技能消耗（摧毀已用過或不用技能時不考慮）
 bool AIEngine::keepsReserve(const PlayerView& view) const {
     const bool skillUsable = useSkills && !(view.self.skill == SkillId::Destroy && view.self.destroyUsed);
-    const int reserve = skillUsable ? std::max(reserveEnergy, skills.costOf(view.self.skill)) : reserveEnergy;
+    const int relative = std::clamp(opponentModel.energy() + reserveLead, reserveEnergy, reserveMax);
+    const int reserve = skillUsable ? std::max(relative, skills.costOf(view.self.skill)) : relative;
     return view.self.energy - kPlaceEnergy >= reserve;
 }
 

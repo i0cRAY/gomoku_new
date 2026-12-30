@@ -27,7 +27,7 @@ constexpr TimeMs kReaction = 350;  // spec A2：固定反應時間
 struct ViewSpec {
     std::vector<std::string_view> rows;
     SkillId skill = SkillId::Dominate;
-    int energy = 4;  // A9a：下子後仍 ≥ 技能消耗，可以照常下子
+    int energy = 7;  // A15：下完剩 6，不論對手能量多少都可以照常下子
     TimeMs cooldownRemaining = 0;  // 0：下子間隔已過
     TimeMs regenProgress = 0;      // 正在累積的那一格已經過的時間（E2）
     std::vector<Pos> zones = {};   // 對手（白）的禁區，尚未到期
@@ -643,16 +643,78 @@ namespace {
 
 AIEngine engineWithReserve(int reserve, bool useSkills = true) {
     AIConfig config;
-    config.reserveEnergy = reserve;
+    config.reserveEnergy = reserve;  // 上下限相同：固定的保留能量，不看對手
+    config.reserveMax = reserve;
     config.useSkills = useSkills;
     return AIEngine(PlayerId::Black, matchOf(config, SkillConfig{}), 1);
 }
 
 }  // namespace
 
+TEST(AIDecisionTest, A15_DefaultReserveConfig) {
+    EXPECT_EQ(AIConfig{}.reserveLead, 1);
+    EXPECT_EQ(AIConfig{}.reserveEnergy, 1);  // 下限
+    EXPECT_EQ(AIConfig{}.reserveMax, 6);
+}
+
+namespace {
+
+// 盤面平靜、選霸道（消耗 1）。對局時間 100 時對手還沒回能，推算能量就是開局能量。
+// 回傳會下子的最低自己能量（每個能量各用一個新的 AI）
+int lowestEnergyToPlace(const AIConfig& ai, int opponentEnergy) {
+    for (int energy = 1; energy <= 10; ++energy) {
+        MatchConfig match = matchOf(ai, SkillConfig{});
+        match.startEnergy = opponentEnergy;
+        AIEngine engine(PlayerId::Black, match, 1);
+        ViewSpec spec = rowSpec(".....X...");
+        spec.now = 100;
+        spec.energy = energy;
+        if (placedAt(engine.decide(viewOf(spec)))) {
+            return energy;
+        }
+    }
+    return 11;
+}
+
+}  // namespace
+
+TEST(AIDecisionTest, A15_ReserveIsOneMoreThanOpponentEnergy) {
+    for (int opponent = 0; opponent <= 5; ++opponent) {
+        // 下完剩 opponent + 1
+        EXPECT_EQ(lowestEnergyToPlace(AIConfig{}, opponent), opponent + 2) << opponent;
+    }
+}
+
+TEST(AIDecisionTest, A15_ReserveIsCappedSoAIDoesNotWaitForever) {
+    for (int opponent : {6, 8, 10}) {
+        EXPECT_EQ(lowestEnergyToPlace(AIConfig{}, opponent), 7) << opponent;  // 下完剩 6
+    }
+}
+
+TEST(AIDecisionTest, A15_LeadAndLimitsComeFromConfig) {
+    AIConfig config;
+    config.reserveLead = 2;
+    EXPECT_EQ(lowestEnergyToPlace(config, 3), 6);
+    config.reserveLead = 1;
+    config.reserveMax = 3;
+    EXPECT_EQ(lowestEnergyToPlace(config, 5), 4);
+    config.reserveEnergy = 3;
+    EXPECT_EQ(lowestEnergyToPlace(config, 0), 4);
+}
+
+TEST(AIDecisionTest, A14_A15_ReserveDropsWhenOpponentSpendsEnergy) {
+    AIEngine ai = engine();  // 雙方開局 3 格：R = 4，要有 5 格才下
+    ViewSpec spec = rowSpec(".....X...");
+    spec.now = 0;
+    spec.energy = 4;
+    EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
+    spec.rows = {"", "", "", "", "", "", "", ".....X...", "", "", ".......O"};  // 對手下一子，剩 2：R = 3
+    spec.now = kReaction;
+    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+}
+
 TEST(AIDecisionTest, A15_HoldsWhenBelowReserve) {
-    EXPECT_EQ(AIConfig{}.reserveEnergy, 2);
-    AIEngine ai = engine();
+    AIEngine ai = engineWithReserve(2);
     ViewSpec spec = rowSpec(".....X...");
     spec.energy = 2;  // 下完剩 1 < 2
     EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
@@ -750,7 +812,7 @@ TEST(AIDecisionTest, A2_NoActionStillCountsAsDecision) {
     spec.energy = 0;
     EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);  // 不行動，但算一次決策
     spec.now = 300;
-    spec.energy = 4;
+    spec.energy = 7;
     EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);  // 反應時間未到
     spec.now = kReaction;
     EXPECT_TRUE(ai.decide(viewOf(spec)).has_value());
@@ -902,7 +964,8 @@ namespace {
 AIEngine engineVsEmptyOpponent(int reserve = 2, int opponentStart = 0) {
     MatchConfig match;
     match.startEnergy = opponentStart;  // 雙方開局能量相同；AI 自己的能量由 ViewSpec 指定
-    match.ai.reserveEnergy = reserve;
+    match.ai.reserveEnergy = reserve;  // 固定的保留能量，不看對手
+    match.ai.reserveMax = reserve;
     return AIEngine(PlayerId::Black, match, 1);
 }
 
@@ -1199,6 +1262,7 @@ AIEngine timedEngineVsEmptyOpponent(DecisionTiming timing, TimeMs reaction = kRe
     MatchConfig match;
     match.startEnergy = 0;
     match.ai.reserveEnergy = 3;
+    match.ai.reserveMax = 3;
     match.ai.decisionTiming = timing;
     match.ai.reactionTime = reaction;
     return AIEngine(PlayerId::Black, match, 1);
@@ -1275,10 +1339,10 @@ TEST(AIDecisionTest, A2_NotWantingToPlaceKeepsReactionTime) {
         AIEngine ai = timedEngine(timing);
         ViewSpec spec = rowSpec(".....X...");
         spec.now = 0;
-        spec.energy = 2;  // A15：下完剩 1 < R = 2，不下
+        spec.energy = 2;  // A15：下完剩 1 < R = 4（對手開局 3 格），不下
         EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
         spec.now = 100;
-        spec.energy = 4;
+        spec.energy = 7;
         EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt) << static_cast<int>(timing);  // 照常等反應時間
         spec.now = kReaction;
         EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value()) << static_cast<int>(timing);

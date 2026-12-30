@@ -59,7 +59,9 @@ struct AIConfig {
     double defenseWeight = 0.8;  // spec A10
     int destroyMinGain = 3;      // spec A8b：主動摧毀的最低「對手子 − 己方子」⚠️待確認
     bool useSkills = true;       // false：不用技能，A15 也不考慮技能消耗；只給 ai_arena 的無技能跑分（spec §11）
-    int reserveEnergy = 2;       // spec A15：不緊急的棋下完後至少保留的能量 ⚠️待確認
+    int reserveLead = 1;         // spec A15：不緊急的棋下完後保留的能量 R = 推算的對手能量 + reserveLead ⚠️待確認
+    int reserveEnergy = 1;       // spec A15：R 的下限 ⚠️待確認
+    int reserveMax = 6;          // spec A15：R 的上限，避免雙方互等 ⚠️待確認
     bool countOpponentDestroy = true;  // spec A14a：對手可能還能用摧毀時視為能應對 ⚠️待確認
     int vcfMaxDepth = 8;         // spec §8.7：連續衝四最多幾子 ⚠️待確認
     int vcfNodeLimit = 1000;     // spec §8.7：每次決策最多檢查幾個盤面 ⚠️待確認

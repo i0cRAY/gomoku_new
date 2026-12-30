@@ -201,7 +201,9 @@ struct AIConfig {
     double defenseWeight = 0.8;          // spec A10
     int destroyMinGain = 3;              // spec A8b：主動摧毀的最低「對手子 − 己方子」
     bool useSkills = true;               // spec §11：false 只給 ai_arena 的無技能跑分
-    int reserveEnergy = 2;               // spec A15：不緊急的棋下完後至少保留的能量
+    int reserveLead = 1;                 // spec A15：R = 推算的對手能量 + reserveLead
+    int reserveEnergy = 1;               // spec A15：R 的下限
+    int reserveMax = 6;                  // spec A15：R 的上限
     bool countOpponentDestroy = true;    // spec A14a：對手可能還能用摧毀時視為能應對
     int vcfMaxDepth = 8;                 // spec §8.7：連續衝四最多幾子
     int vcfNodeLimit = 1000;             // spec §8.7：每次決策最多檢查幾個盤面
@@ -559,6 +561,7 @@ std::array<std::unique_ptr<AIPlayer>, 2> ais;
 ```
 
 - `AIConfig::useSkills`（預設 `true`）：`false` 時 AI 不使用技能，`A15` 的保留能量也不考慮技能消耗，只給對戰工具的「無技能」跑分使用，遊戲本體一律是 `true`。
+- `A15` 的 `R` = `clamp(OpponentModel::energy() + reserveLead, reserveEnergy, reserveMax)`，技能還能用時再和技能消耗取大的。T30 以前 `R` 固定等於 `reserveEnergy`；凍結的 `T25AI`–`T27AI` 仍照舊讀這個欄位，所以沿用名稱。對戰工具的 `--reserve R` 把上下限都設成 R，也就是固定的保留能量。
 - `BaselineAI`：T24 開始時把 AIEngine（含 `useSkills`，當時的保留能量規則是已刪除的 A9a）原樣複製一份，放在 `tools/ai_arena/baseline_ai.*`，之後不修改，只有對戰工具會用到。它只依賴 `gomoku_core`，同樣遵守 core 的限制（不用 Qt、不讀系統時間）。
 - `T25AI`：T25 完成時（commit `0b18323`）的 AIEngine 與 OpponentModel 原樣複製到 `tools/ai_arena/t25/`，放在 `namespace t25`，之後不修改，只有對戰工具會用到。AI 設定用 `t25::frozenConfig(useSkills)` 固定為 T25 當時的預設值（反應時間、`w`、棋型分數、`reserveEnergy = 2`、`countOpponentDestroy = true`），比賽規則（回能間隔、技能耗能等）仍取自 MatchConfig。`--reserve`、`--vcf-margin` 只影響 `new`。依賴與限制同 `BaselineAI`。
 - `T26AI`、`T27AI`：做法和 `T25AI` 相同，分別是 T26（commit `f4f5094`）、T27（commit `517f8f2`）完成時的 AIEngine、OpponentModel、threat_search，放在 `tools/ai_arena/t26/`、`t27/`。`T27AI` 的設定另外固定 `decisionTiming = Ready`。每項 AI 任務開始前，先凍結當時的 AI 作為這項任務的對手（spec §11）。
@@ -600,7 +603,7 @@ Rush -->|否| Snipe{"A18 能量 ≥ 2、對手 500 ms 內<br/>不能應對、能
 Snipe -->|是| Place
 Snipe -->|否| Gain{"A8b 選了摧毀、沒用過、能量 ≥ 2<br/>且最佳差值 ≥ 3？"}
 Gain -->|是| UseDestroy
-Gain -->|否| Reserve{"A15 下子後能量 ≥ R，<br/>且沒有 A19a 要存的能量？"}
+Gain -->|否| Reserve{"A15 下子後能量 ≥ R（推算的對手能量 + 1，<br/>限制在 1–6），且沒有 A19a 要存的能量？"}
 Reserve -->|否| End
 Reserve -->|是| Eval["A9 / A10 全盤評分<br/>選最高分"]
 Eval --> Place

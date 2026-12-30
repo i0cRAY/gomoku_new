@@ -135,7 +135,8 @@ std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const 
     MatchConfig config = match;
     config.ai.useSkills = useSkills;
     if (options.reserve) {
-        config.ai.reserveEnergy = *options.reserve;
+        config.ai.reserveEnergy = *options.reserve;  // 上下限相同：固定的保留能量
+        config.ai.reserveMax = *options.reserve;
     }
     if (options.vcfMargin) {
         config.ai.vcfDefenseMargin = *options.vcfMargin;
@@ -343,7 +344,7 @@ std::string arenaUsage() {
     return "用法：ai_arena [--games N] [--mode time|score|both] [--seed S]\n"
            "               [--skill none|random|dominate|destroy] [--a E] [--b E]（E：new、baseline、t25、t26、t27）\n"
            "               [--jobs J]（同時跑幾場，不影響勝負）\n"
-           "               [--reserve R]（new 的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
+           "               [--reserve R]（new 改用固定的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
            "               [--reaction N]（new 的反應時間 ms，spec A2）[--timing fixed|cooldown|ready]（new 的決策時機）\n"
            "預設：400 場、兩種模式、seed 1、不用技能、A 為 new、B 為 baseline\n";
 }

@@ -198,7 +198,8 @@ TEST_F(LocalSessionTest, A1_AIActsOnClockTicks) {
     session.confirmSkill(PlayerId::Black);
     clock.advance(config.countdown - GameClock::kTickInterval);
     EXPECT_EQ(countStones(session.viewFor(PlayerId::Black).board, Cell::White), 0);  // G3：倒數中不能下
-    clock.advance(1000);
+    // 對手一直不下時，AI 存到 7 格才下第一子（A15）：開局 3 格，再回 4 格
+    clock.advance(4 * config.regenInterval + 1000);
     EXPECT_GE(countStones(session.viewFor(PlayerId::Black).board, Cell::White), 1);  // 對局開始後 AI 經由 tick 下子
 }
 

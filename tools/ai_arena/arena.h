@@ -23,7 +23,7 @@ struct ArenaOptions {
     ArenaSkill skill = ArenaSkill::None;
     ArenaEngine a = ArenaEngine::New;
     ArenaEngine b = ArenaEngine::Baseline;
-    std::optional<int> reserve;  // 指定 new 的保留能量 R（spec A15），沒指定用 AIConfig 預設
+    std::optional<int> reserve;  // new 改用固定的保留能量 R（spec A15），沒指定時依推算的對手能量調整
     std::optional<int> vcfMargin;  // 指定 new 的 vcfDefenseMargin（spec A20）
     std::optional<TimeMs> reaction;          // 指定 new 的反應時間（spec A2）
     std::optional<DecisionTiming> timing;    // 指定 new 的決策時機（spec A2）

@@ -93,7 +93,9 @@ private:
     SkillConfig skills;  // spec S2 各技能的消耗、SB3 炸彈範圍、SX2 摧毀範圍
     int destroyMinGain;  // spec A8b
     bool useSkills;      // spec §11 無技能跑分
-    int reserveEnergy;   // spec A15
+    int reserveLead;     // spec A15：R = 推算的對手能量 + reserveLead，限制在 reserveEnergy 到 reserveMax
+    int reserveEnergy;
+    int reserveMax;
     bool countOpponentDestroy;  // spec A14a
     int vcfMaxDepth;            // spec §8.7
     int vcfNodeLimit;
