@@ -307,13 +307,15 @@ TEST_F(AIControllerTest, U7_LocalSessionReportsAIReady) {
     EXPECT_EQ(ready, 1);
 }
 
-// spec §11：AI 對 AI，指定比賽模式跑 50 場（不同 seed）。每場都要在 30 分鐘內結束，
+// spec §11：AI 對 AI，每種比賽模式跑 50 場（不同 seed），分成 5 段讓 ctest 平行跑。每場都要在 30 分鐘內結束，
 // 除了被拒絕之外不能有其他錯誤（例外）
 namespace {
 
-void runSmokeGames(MatchMode mode) {
-    constexpr std::uint32_t kGames = 50;
-    for (std::uint32_t game = 0; game < kGames; ++game) {
+constexpr std::uint32_t kGamesPerPart = 10;
+constexpr std::uint32_t kParts = 5;
+
+void runSmokeGames(MatchMode mode, std::uint32_t part) {
+    for (std::uint32_t game = part * kGamesPerPart; game < (part + 1) * kGamesPerPart; ++game) {
         MatchConfig match;
         match.mode = mode;
 
@@ -341,10 +343,14 @@ void runSmokeGames(MatchMode mode) {
 
 }  // namespace
 
-TEST_F(AIControllerTest, A1_AIVersusAISmokeTestTimeLimit50Games) {
-    runSmokeGames(MatchMode::TimeLimit);
+class AISmokeTest : public ::testing::TestWithParam<std::uint32_t> {};
+
+TEST_P(AISmokeTest, A1_AIVersusAITimeLimit10Games) {
+    runSmokeGames(MatchMode::TimeLimit, GetParam());
 }
 
-TEST_F(AIControllerTest, A1_AIVersusAISmokeTestTargetScore50Games) {
-    runSmokeGames(MatchMode::ScoreTarget);
+TEST_P(AISmokeTest, A1_AIVersusAITargetScore10Games) {
+    runSmokeGames(MatchMode::ScoreTarget, GetParam());
 }
+
+INSTANTIATE_TEST_SUITE_P(FiftyGames, AISmokeTest, ::testing::Range(0u, kParts));

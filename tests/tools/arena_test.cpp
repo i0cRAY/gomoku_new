@@ -122,6 +122,14 @@ TEST(ArenaArgsTest, Spec11_ParsesFrozenT27) {
     EXPECT_EQ(options->b, ArenaEngine::T27);
 }
 
+TEST(ArenaArgsTest, Spec11_ParsesFrozenT30) {
+    std::string error;
+    const auto options = parseArenaArgs({"--a", "t30", "--b", "t30"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->a, ArenaEngine::T30);
+    EXPECT_EQ(options->b, ArenaEngine::T30);
+}
+
 TEST(ArenaArgsTest, Spec11_ParsesJobs) {
     std::string error;
     EXPECT_EQ(parseArenaArgs({}, error)->jobs, 1);
@@ -382,6 +390,22 @@ TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT26) {
 TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT27) {
     ArenaOptions plain = twoGames(ArenaSkill::None);
     plain.a = ArenaEngine::T27;
+    ArenaOptions tuned = plain;
+    tuned.reserve = 9;
+    tuned.vcfMargin = 10;
+    tuned.reaction = 250;
+    tuned.timing = DecisionTiming::Fixed;  // 凍結的設定是 ready
+    const ArenaResult x = runArena(plain, MatchMode::ScoreTarget);
+    const ArenaResult y = runArena(tuned, MatchMode::ScoreTarget);
+    EXPECT_EQ(x.a.score, y.a.score);
+    EXPECT_EQ(x.b.score, y.b.score);
+    EXPECT_EQ(x.a.decisions, y.a.decisions);
+    EXPECT_EQ(x.wins, y.wins);
+}
+
+TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT30) {
+    ArenaOptions plain = twoGames(ArenaSkill::None);
+    plain.a = ArenaEngine::T30;
     ArenaOptions tuned = plain;
     tuned.reserve = 9;
     tuned.vcfMargin = 10;

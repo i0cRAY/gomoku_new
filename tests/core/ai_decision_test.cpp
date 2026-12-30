@@ -31,7 +31,7 @@ struct ViewSpec {
     TimeMs cooldownRemaining = 0;  // 0：下子間隔已過
     TimeMs regenProgress = 0;      // 正在累積的那一格已經過的時間（E2）
     std::vector<Pos> zones = {};   // 對手（白）的禁區，尚未到期
-    int dominateCharges = 3;  // 次數還沒用完，不觸發 A8a；要測霸道時設為 0
+    int dominateCharges = 3;
     bool destroyUsed = false;
     TimeMs now = 30000;
 };
@@ -487,81 +487,23 @@ TEST(AIDecisionTest, A5b_A8b_DestroyNotUsedWithoutThreatOrGain) {
     }
 }
 
-// ---- A8a：霸道（自己有活三以上時，排在 A6 之前）----
+// ---- A8a（已刪除）：AI 不使用霸道 ----
 
-TEST(AIDecisionTest, A8a_UsesDominateWhenOwnOpenThree) {
-    AIEngine ai = engine();
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.dominateCharges = 0;
-    EXPECT_TRUE(usedSkill(ai.decide(viewOf(spec)), SkillId::Dominate));  // 先開霸道，不先做活四
-}
-
-TEST(AIDecisionTest, A8a_NotUsedWithoutOwnOpenThree) {
-    AIEngine ai = engine();
-    ViewSpec spec = rowSpec("....XX...");  // 只有活二
-    spec.dominateCharges = 0;
-    spec.energy = 10;
-    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
-}
-
-TEST(AIDecisionTest, A8a_A5a_OpenFourPointsInZoneDoNotCount) {
+TEST(AIDecisionTest, A8a_MakesOpenFourWithoutDominate) {
     AIEngine ai = engine();
     ViewSpec spec = rowSpec("...XXX...");
     spec.dominateCharges = 0;
     spec.energy = 10;
-    spec.zones = {{2, 7}, {6, 7}};  // 做活四的兩點都在對手禁區內
-    EXPECT_FALSE(usedSkill(ai.decide(viewOf(spec)), SkillId::Dominate));
-}
-
-TEST(AIDecisionTest, A8a_NeedsEnergyForDominate) {
-    SkillConfig skill;
-    skill.dominateCost = 3;
-    AIEngine ai(PlayerId::Black, matchOf(AIConfig{}, skill), 1);
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.dominateCharges = 0;
-    spec.energy = 2;  // 不夠用霸道 → 照 A6 做活四
-    EXPECT_TRUE(placedIn(ai.decide(viewOf(spec)), cells({{2, 7}, {6, 7}})));
-    spec.now += kReaction;
-    spec.energy = 3;  // 剛好夠用，不必留 1 格
-    EXPECT_TRUE(usedSkill(ai.decide(viewOf(spec)), SkillId::Dominate));
-}
-
-TEST(AIDecisionTest, A8a_NotUsedWhileChargesRemain) {
-    AIEngine ai = engine();
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.energy = 10;
-    spec.dominateCharges = 1;
     EXPECT_TRUE(placedIn(ai.decide(viewOf(spec)), cells({{2, 7}, {6, 7}})));
 }
 
-TEST(AIDecisionTest, A8a_EnergyThresholdFollowsSkillCost) {
-    SkillConfig skill;
-    skill.dominateCost = 5;
-    AIEngine ai(PlayerId::Black, matchOf(AIConfig{}, skill), 1);
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.dominateCharges = 0;
-    spec.energy = 4;
-    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
-    spec.now += kReaction;
-    spec.energy = 5;
-    EXPECT_TRUE(usedSkill(ai.decide(viewOf(spec)), SkillId::Dominate));
-}
-
-TEST(AIDecisionTest, A8a_OpponentFivePointComesFirst) {
+TEST(AIDecisionTest, A8a_DoesNotDominateWhenItCannotPlace) {
     AIEngine ai = engine();
-    ViewSpec spec{{"", "", "", "", "", "...XXX...", "", ".XOOOO..."}};
+    ViewSpec spec = rowSpec("...XXX...");
     spec.dominateCharges = 0;
     spec.energy = 10;
-    EXPECT_EQ(placedAt(ai.decide(viewOf(spec))), std::optional<Pos>(Pos{6, 7}));  // A5 先擋
-}
-
-TEST(AIDecisionTest, A8a_UsedEvenIfCannotPlace) {
-    // 使用技能不受下子間隔影響（S5）
-    AIEngine ai = engine();
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.dominateCharges = 0;
-    spec.cooldownRemaining = 300;
-    EXPECT_TRUE(usedSkill(ai.decide(viewOf(spec)), SkillId::Dominate));
+    spec.cooldownRemaining = 300;  // 技能不受下子間隔影響（S5），但 AI 不用霸道
+    EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
 }
 
 // ---- A5、A7：衝四與活三一律擋，不用炸彈 ----
@@ -588,40 +530,43 @@ TEST(AIDecisionTest, A7_BombOwnerBlocksOpenThreeInsteadOfBombing) {
 
 // ---- A8b：主動摧毀 ----
 
-TEST(AIDecisionTest, A8b_DestroysWhenGainReachesThreshold) {
-    // 三顆白子散在 (2,2)(4,2)(2,4)，沒有活三；以 (3,3) 附近為中心可涵蓋 3 顆
-    AIEngine ai = engine();
-    ViewSpec spec{{"", "", "..O.O", "", "..O"}};
+namespace {
+
+// 以 (4,4) 為中心的 5×5 剛好涵蓋 6 顆白子，彼此湊不成三子，沒有活三或連續衝四
+ViewSpec sixEnemyStones(std::string_view row5 = "..O") {
+    ViewSpec spec{{"", "", "..O", "....O", "......O", row5, "....O.O"}};
     spec.skill = SkillId::Destroy;
-    const auto destroy = skillOf(ai.decide(viewOf(spec)));
+    spec.energy = 10;
+    return spec;
+}
+
+}  // namespace
+
+TEST(AIDecisionTest, A8b_DestroysWhenGainReachesThreshold) {
+    EXPECT_EQ(AIConfig{}.destroyMinGain, 6);
+    AIEngine ai = engine();
+    const auto destroy = skillOf(ai.decide(viewOf(sixEnemyStones())));
     ASSERT_TRUE(destroy.has_value());
     EXPECT_EQ(destroy->skill, SkillId::Destroy);
-    ASSERT_TRUE(destroy->target.has_value());
-    EXPECT_LE(std::abs(destroy->target->x - 3), 1);  // 5×5 要同時涵蓋 x = 2 與 4、y = 2 與 4
-    EXPECT_LE(std::abs(destroy->target->y - 3), 1);
+    EXPECT_EQ(destroy->target, std::optional<Pos>(Pos{4, 4}));
 }
 
 TEST(AIDecisionTest, A8b_NotUsedBelowThreshold) {
     AIEngine ai = engine();
-    ViewSpec spec{{"", "", "..O.O", "", "..O.X"}};  // 範圍內一顆黑子，差值只剩 2
-    spec.skill = SkillId::Destroy;
-    spec.energy = 10;
-    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+    // 範圍內多一顆黑子，差值只剩 5
+    EXPECT_TRUE(placedAt(ai.decide(viewOf(sixEnemyStones("..O.X")))).has_value());
 }
 
 TEST(AIDecisionTest, A8b_ThresholdComesFromConfig) {
     AIConfig config;
-    config.destroyMinGain = 4;
+    config.destroyMinGain = 5;
     AIEngine ai(PlayerId::Black, matchOf(config, SkillConfig{}), 1);
-    ViewSpec spec{{"", "", "..O.O", "", "..O"}};
-    spec.skill = SkillId::Destroy;
-    EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
+    EXPECT_TRUE(usedSkill(ai.decide(viewOf(sixEnemyStones("..O.X"))), SkillId::Destroy));
 }
 
 TEST(AIDecisionTest, A8b_NeedsEnergyToSpare) {
     AIEngine ai = engine();
-    ViewSpec spec{{"", "", "..O.O", "", "..O"}};
-    spec.skill = SkillId::Destroy;
+    ViewSpec spec = sixEnemyStones();
     spec.energy = 1;  // 夠用摧毀（1 格），但用完不能下子
     EXPECT_FALSE(usedSkill(ai.decide(viewOf(spec)), SkillId::Destroy));
     spec.now += kReaction;
@@ -631,8 +576,7 @@ TEST(AIDecisionTest, A8b_NeedsEnergyToSpare) {
 
 TEST(AIDecisionTest, A8b_SX3_NotUsedAfterDestroyUsed) {
     AIEngine ai = engine();
-    ViewSpec spec{{"", "", "..O.O", "", "..O"}};
-    spec.skill = SkillId::Destroy;
+    ViewSpec spec = sixEnemyStones();
     spec.destroyUsed = true;
     EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
 }
@@ -771,7 +715,7 @@ TEST(AIDecisionTest, A15_UrgentMovesIgnoreReserve) {
 // ---- S1a：每種技能的 AI 只用自己的技能 ----
 
 TEST(AIDecisionTest, S1a_AIOnlyUsesOwnSkill) {
-    // A8a 的條件成立時，選炸彈、摧毀的 AI 不會用霸道
+    // 選炸彈、摧毀的 AI 不會用霸道
     for (SkillId skill : {SkillId::Bomb, SkillId::Destroy}) {
         AIEngine ai = engine();
         ViewSpec spec = rowSpec(".....X...");
@@ -930,17 +874,9 @@ TEST(AIDecisionTest, A5b_UseSkillsOffCannotPlaceDoesNothing) {
     EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
 }
 
-TEST(AIDecisionTest, A8a_UseSkillsOffMakesOpenFourInsteadOfDominate) {
-    AIEngine ai = noSkillEngine();
-    ViewSpec spec = rowSpec("...XXX...");
-    spec.dominateCharges = 0;
-    EXPECT_TRUE(placedIn(ai.decide(viewOf(spec)), cells({{2, 7}, {6, 7}})));
-}
-
 TEST(AIDecisionTest, A8b_UseSkillsOffDoesNotDestroyForGain) {
     AIEngine ai = noSkillEngine();
-    ViewSpec spec{{"", "", "..O.O", "", "..O"}};
-    spec.skill = SkillId::Destroy;
+    const ViewSpec spec = sixEnemyStones();
     const auto action = ai.decide(viewOf(spec));
     EXPECT_FALSE(skillOf(action).has_value());
     EXPECT_TRUE(placedAt(action).has_value());

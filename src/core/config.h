@@ -57,7 +57,7 @@ struct AIConfig {
     TimeMs reactionTime = 350;   // spec A2，不分難度
     DecisionTiming decisionTiming = DecisionTiming::Ready;  // spec A2
     double defenseWeight = 0.8;  // spec A10
-    int destroyMinGain = 3;      // spec A8b：主動摧毀的最低「對手子 − 己方子」⚠️待確認
+    int destroyMinGain = 6;      // spec A8b：主動摧毀的最低「對手子 − 己方子」⚠️待確認
     bool useSkills = true;       // false：不用技能，A15 也不考慮技能消耗；只給 ai_arena 的無技能跑分（spec §11）
     int reserveLead = 1;         // spec A15：不緊急的棋下完後保留的能量 R = 推算的對手能量 + reserveLead ⚠️待確認
     int reserveEnergy = 1;       // spec A15：R 的下限 ⚠️待確認

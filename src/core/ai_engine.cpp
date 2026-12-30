@@ -184,7 +184,7 @@ std::optional<Action> AIEngine::decide(const PlayerView& view) {
     return action;
 }
 
-// 決策優先順序 A4 → A5 → A8a → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
+// 決策優先順序 A4 → A5 → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a）；
 // 任何下子動作在不能下子時都改為本次不行動。所有「下在某格」的候選都先排除對手的禁區（A5a）
 std::optional<Action> AIEngine::chooseAction(const PlayerView& view) {
     const Board& board = view.board;
@@ -210,10 +210,6 @@ std::optional<Action> AIEngine::chooseAction(const PlayerView& view) {
         return respondToFivePoints(view, threats, zones);
     }
     const std::vector<Pos> fours = cellsForming(board, self, Pattern::OpenFour, zones);
-    // A8a：自己有活三以上時先開霸道，之後做活四的那一子就會產生禁區（技能不受下子間隔影響，S5）
-    if (!fours.empty() && view.self.dominateCharges == 0 && skillReady(view, SkillId::Dominate)) {
-        return SkillAction{self, SkillId::Dominate, std::nullopt};
-    }
     // A6：自己能形成活四，且 A16 能接著成五
     if (!fours.empty() && canFollowOpenFour(view)) {
         return place(highestScore(board, fours));
