@@ -37,8 +37,9 @@ struct SideStats {
     int skillUses = 0;     // 成功使用技能的次數
     std::map<RejectReason, int> rejections;
     long long decisions = 0;  // decide 被呼叫的次數
-    double totalDecideMs = 0.0;
+    double totalDecideMs = 0.0;  // 實際經過時間，只做紀錄
     double maxDecideMs = 0.0;
+    std::vector<float> cpuMs;  // 每次呼叫 decide 的 CPU 時間（spec §11 的門檻看它的 99.99 百分位數）
 };
 
 struct ArenaResult {
@@ -67,5 +68,8 @@ struct RateInterval {
 
 // 勝率（和局算半場）與 95% 信賴區間：rate ± 1.96 × √(rate × (1 − rate) ÷ games)，截在 0–1
 RateInterval winRate(double points, int games);
+
+// nearest-rank 百分位數，p 為 0–1；沒有資料時回傳 0
+float percentile(std::vector<float> values, double p);
 
 std::string formatResult(const ArenaOptions&, MatchMode, const ArenaResult&);

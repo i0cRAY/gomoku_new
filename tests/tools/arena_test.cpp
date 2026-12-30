@@ -37,6 +37,31 @@ TEST(ArenaRateTest, Spec11_IntervalStaysWithinZeroAndOne) {
     EXPECT_DOUBLE_EQ(none.low, 0.0);
 }
 
+// ---- decide 時間的百分位數（T27a） ----
+
+TEST(ArenaPercentileTest, Spec11_NearestRank) {
+    std::vector<float> values;
+    for (int i = 20000; i >= 1; --i) {  // 沒有排序過的輸入
+        values.push_back(static_cast<float>(i));
+    }
+    EXPECT_FLOAT_EQ(percentile(values, 0.9999), 19998.0f);  // 20000 筆中只有 2 筆比它大
+    EXPECT_FLOAT_EQ(percentile(values, 0.5), 10000.0f);
+    EXPECT_FLOAT_EQ(percentile(values, 1.0), 20000.0f);
+}
+
+TEST(ArenaPercentileTest, Spec11_SingleOutlierDoesNotMovePercentile) {
+    std::vector<float> values(10000, 1.0f);
+    values[1234] = 99.0f;
+    EXPECT_FLOAT_EQ(percentile(values, 0.9999), 1.0f);
+    values[4321] = 99.0f;  // 超過萬分之一就看得出來
+    EXPECT_FLOAT_EQ(percentile(values, 0.9999), 99.0f);
+}
+
+TEST(ArenaPercentileTest, Spec11_FewOrNoSamples) {
+    EXPECT_FLOAT_EQ(percentile({}, 0.9999), 0.0f);
+    EXPECT_FLOAT_EQ(percentile({3.0f, 7.0f, 5.0f}, 0.9999), 7.0f);  // 不到一萬筆時就是最長值
+}
+
 TEST(ArenaArgsTest, Spec11_Defaults) {
     std::string error;
     const auto options = parseArenaArgs({}, error);
@@ -124,6 +149,14 @@ TEST(ArenaRunTest, Spec11_EveryGameFinishesAndColorsAlternate) {
     }
 }
 
+TEST(ArenaRunTest, Spec11_RecordsCpuTimeOfEveryDecideCall) {
+    const ArenaResult result = runArena(twoGames(ArenaSkill::None), MatchMode::ScoreTarget);
+    for (const SideStats* side : {&result.a, &result.b}) {
+        EXPECT_EQ(static_cast<long long>(side->cpuMs.size()), side->decisions);  // 母體是全部呼叫
+        EXPECT_GT(percentile(side->cpuMs, 1.0), 0.0f);
+    }
+}
+
 TEST(ArenaRunTest, Spec11_SameOptionsGiveSameResult) {
     const ArenaResult first = runArena(twoGames(ArenaSkill::Random), MatchMode::ScoreTarget);
     const ArenaResult second = runArena(twoGames(ArenaSkill::Random), MatchMode::ScoreTarget);
@@ -185,6 +218,19 @@ TEST(ArenaFormatTest, Spec11_ReportShowsRateAndRejections) {
     EXPECT_NE(text.find("75.0%"), std::string::npos) << text;
     EXPECT_NE(text.find("能量不足 2"), std::string::npos) << text;
     EXPECT_NE(text.find("限時"), std::string::npos) << text;
+}
+
+TEST(ArenaFormatTest, Spec11_ReportShowsCpuPercentileAndMax) {
+    ArenaResult result;
+    result.games = 1;
+    result.a.decisions = 10000;
+    result.a.cpuMs.assign(10000, 2.5f);
+    result.a.cpuMs[0] = 8.25f;
+    result.a.totalDecideMs = 5000.0;
+    result.a.maxDecideMs = 21.75;
+    const std::string text = formatResult(twoGames(ArenaSkill::None), MatchMode::TimeLimit, result);
+    EXPECT_NE(text.find("A 99.99 百分位 2.50 ms 最長 8.25 ms"), std::string::npos) << text;
+    EXPECT_NE(text.find("A 平均 0.500 ms 最長 21.75 ms"), std::string::npos) << text;
 }
 
 TEST(ArenaRunTest, A15_ReserveOptionChangesNewEngineOnly) {

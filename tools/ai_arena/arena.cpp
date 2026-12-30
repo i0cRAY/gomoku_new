@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <random>
 #include <utility>
@@ -35,6 +37,24 @@ private:
 constexpr TimeMs kTick = GameClock::kTickInterval;  // 和正式程式相同（design §4.7）
 constexpr TimeMs kMatchLimit = 30 * 60 * 1000;  // spec §11：每場模擬時間上限 30 分鐘
 constexpr double kZ95 = 1.96;
+constexpr double kDecidePercentile = 0.9999;  // spec §11：decide 時間的門檻看 99.99 百分位數
+
+double wallNowMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// 目前執行緒用掉的 CPU 時間，不計被系統切走的時間；平台不支援時以實際時間代替（design §4.8）
+#ifdef CLOCK_THREAD_CPUTIME_ID
+constexpr const char* kCpuTimeLabel = "CPU 時間";
+double cpuNowMs() {
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
+}
+#else
+constexpr const char* kCpuTimeLabel = "CPU 時間（此平台不支援，以實際時間代替）";
+double cpuNowMs() { return wallNowMs(); }
+#endif
 
 // 包住要測的 AI：量 decide 的計算時間、統計成功使用技能的次數，必要時指定技能
 class MeasuredAI : public AIPlayer {
@@ -49,9 +69,12 @@ public:
 
     std::optional<Action> decide(const PlayerView& view) override {
         countSkillUse(view);
-        const auto start = std::chrono::steady_clock::now();
+        const double wallStart = wallNowMs();
+        const double cpuStart = cpuNowMs();
         std::optional<Action> action = inner->decide(view);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double cpuMs = cpuNowMs() - cpuStart;
+        const double ms = wallNowMs() - wallStart;
+        stats.cpuMs.push_back(static_cast<float>(cpuMs));
         ++stats.decisions;
         stats.totalDecideMs += ms;
         stats.maxDecideMs = std::max(stats.maxDecideMs, ms);
@@ -376,6 +399,17 @@ RateInterval winRate(double points, int games) {
     return {rate, std::max(0.0, rate - margin), std::min(1.0, rate + margin)};
 }
 
+float percentile(std::vector<float> values, double p) {
+    if (values.empty()) {
+        return 0.0f;
+    }
+    const double count = static_cast<double>(values.size());
+    const double rank = std::clamp(std::ceil(p * count - 1e-6), 1.0, count);  // 減 1e-6 抵銷浮點誤差
+    const auto nth = values.begin() + static_cast<std::ptrdiff_t>(rank) - 1;
+    std::nth_element(values.begin(), nth, values.end());
+    return *nth;
+}
+
 std::string formatResult(const ArenaOptions& options, MatchMode mode, const ArenaResult& r) {
     const RateInterval total = winRate(r.points(), r.games);
     const double games = std::max(r.games, 1);
@@ -404,7 +438,11 @@ std::string formatResult(const ArenaOptions& options, MatchMode mode, const Aren
     text += "  被拒絕的請求：A " + rejectionText(r.a) + "；B " + rejectionText(r.b) + "\n";
     std::snprintf(buffer, sizeof buffer, "  沒有結束的場數：%d\n", r.unfinished);
     text += buffer;
-    std::snprintf(buffer, sizeof buffer, "  decide 時間：A 平均 %.3f ms 最長 %.2f ms；B 平均 %.3f ms 最長 %.2f ms\n",
+    std::snprintf(buffer, sizeof buffer, "  decide %s：A 99.99 百分位 %.2f ms 最長 %.2f ms；B 99.99 百分位 %.2f ms 最長 %.2f ms\n",
+                  kCpuTimeLabel, percentile(r.a.cpuMs, kDecidePercentile), percentile(r.a.cpuMs, 1.0),
+                  percentile(r.b.cpuMs, kDecidePercentile), percentile(r.b.cpuMs, 1.0));
+    text += buffer;
+    std::snprintf(buffer, sizeof buffer, "  decide 實際時間：A 平均 %.3f ms 最長 %.2f ms；B 平均 %.3f ms 最長 %.2f ms\n",
                   r.a.decisions ? r.a.totalDecideMs / r.a.decisions : 0.0, r.a.maxDecideMs,
                   r.b.decisions ? r.b.totalDecideMs / r.b.decisions : 0.0, r.b.maxDecideMs);
     text += buffer;

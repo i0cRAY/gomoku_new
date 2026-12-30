@@ -98,6 +98,8 @@ cmake --build build-release -j --target ai_arena
 ./build-release/ai_arena --b t26          # 和 T26 的版本直接對打
 ```
 
+輸出的 `decide CPU 時間` 是每次決策的計算時間，不計程式被系統切走的時間；A 方的 99.99 百分位數要 ≤ 10 ms（spec §11）。系統忙碌時 CPU 時間也會變長，要看這個數字時請單獨跑，不要同時跑好幾組。`decide 實際時間` 只供參考。
+
 |參數|值|預設|
 |---|---|---|
 |`--games N`|每種模式的場數|400|
