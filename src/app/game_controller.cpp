@@ -76,19 +76,25 @@ void GameController::attachAI(PlayerId player, std::unique_ptr<AIPlayer> ai) {
     }
 }
 
+void GameController::setFirstAI(PlayerId player) {
+    openingAI = player;
+    firstAI = player;
+}
+
 void GameController::letAIChooseSkill(PlayerId player) {
     auto& ai = ais[indexOf(player)];
     selectSkill(player, ai->chooseSkill());  // A2a
     confirmSkill(player);
 }
 
-// 兩方都是 AI 時每次輪流先決策，否則先決策的一方永遠先搶到雙方都想下的格子（design §4.8）
+// 兩方都是 AI 時輪流先決策，否則先決策的一方永遠先搶到雙方都想下的格子。雙方都送出動作後才換先：
+// 若每次 tick 都換，回能與下子間隔（偶數個 tick）到的時刻會永遠是同一方先（design §4.8）
 void GameController::runAIs(TimeMs now) {
     if (status != GameStatus::Running) {
         return;
     }
     const PlayerId first = firstAI;
-    firstAI = opponent(firstAI);
+    int acted = 0;
     for (PlayerId p : {first, opponent(first)}) {
         auto& ai = ais[indexOf(p)];
         if (!ai || status != GameStatus::Running) {
@@ -96,7 +102,11 @@ void GameController::runAIs(TimeMs now) {
         }
         if (const auto action = ai->decide(viewFor(p))) {
             submit(*action, now);  // A1：和玩家走同一套規則檢查
+            ++acted;
         }
+    }
+    if (acted == 2) {
+        firstAI = opponent(first);
     }
 }
 
@@ -147,7 +157,7 @@ void GameController::restart() {
     overtime = false;
     boardScores.reset();
     lastTime = 0;
-    firstAI = PlayerId::Black;
+    firstAI = openingAI;
     events.stateChanged();
     for (PlayerId p : {PlayerId::Black, PlayerId::White}) {
         if (ais[indexOf(p)]) {

@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "arena.h"
@@ -146,6 +148,16 @@ TEST(ArenaRunTest, Spec11_EveryGameFinishesAndColorsAlternate) {
         EXPECT_GT(result.a.decisions, 0);
         EXPECT_GT(result.b.decisions, 0);
         EXPECT_GT(result.a.score + result.b.score, 0);
+    }
+}
+
+TEST(ArenaRunTest, Spec11_EveryFourGamesCoverColorAndFirstDecider) {
+    for (int start : {0, 4}) {
+        std::set<std::pair<PlayerId, PlayerId>> seen;
+        for (int g = start; g < start + 4; ++g) {
+            seen.insert({arenaColorOfA(g), arenaFirstAI(g)});
+        }
+        EXPECT_EQ(seen.size(), 4u);
     }
 }
 

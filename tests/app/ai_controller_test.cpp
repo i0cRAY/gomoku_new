@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "app/game_controller.h"
@@ -169,6 +172,105 @@ TEST_F(AIControllerTest, P5_TwoAIsAlternateFirstMoveEachTick) {
     whiteStones = 0;
     game.tick(0);
     EXPECT_EQ(order, (std::vector<PlayerId>{PlayerId::Black, PlayerId::White}));  // 新的一局又從黑方先
+}
+
+namespace {
+
+// 只在指定的時刻下子，並記錄決策先後
+class ScriptedAI : public AIPlayer {
+public:
+    ScriptedAI(PlayerId self, std::vector<TimeMs> times, std::vector<PlayerId>& order)
+        : self(self), times(std::move(times)), order(order) {}
+    SkillId chooseSkill() override { return SkillId::Dominate; }
+    std::optional<Action> decide(const PlayerView& view) override {
+        if (std::find(times.begin(), times.end(), view.now) == times.end()) {
+            return std::nullopt;
+        }
+        order.push_back(self);
+        const int row = self == PlayerId::Black ? 0 : 2;
+        return PlaceAction{self, Pos{2 * placed++, row}};  // 隔一格下，不會連線
+    }
+    void newGame() override { placed = 0; }
+
+private:
+    PlayerId self;
+    std::vector<TimeMs> times;
+    std::vector<PlayerId>& order;
+    int placed = 0;
+};
+
+constexpr PlayerId B = PlayerId::Black;
+constexpr PlayerId W = PlayerId::White;
+
+}  // namespace
+
+// T28：雙方每 2000 ms（回能間隔，40 個 tick）各下一子，中間的 tick 都不行動。先後仍要輪流
+TEST_F(AIControllerTest, P5_FirstMoveAlternatesAtRegenTimes) {
+    const std::vector<TimeMs> times{0, 2000, 4000, 6000};
+    std::vector<PlayerId> order;
+    GameController game{config};
+    game.attachAI(B, std::make_unique<ScriptedAI>(B, times, order));
+    game.attachAI(W, std::make_unique<ScriptedAI>(W, times, order));
+    for (TimeMs t = 0; t <= 6000; t += kTick) {
+        game.tick(t);
+    }
+    EXPECT_EQ(order, (std::vector<PlayerId>{B, W, W, B, B, W, W, B}));
+}
+
+// T28：只有一方行動的 tick 不換先後
+TEST_F(AIControllerTest, P5_FirstMoveKeptWhenOnlyOneSideActs) {
+    std::vector<PlayerId> order;
+    GameController game{config};
+    game.attachAI(B, std::make_unique<ScriptedAI>(B, std::vector<TimeMs>{0, 1000, 2000}, order));
+    game.attachAI(W, std::make_unique<ScriptedAI>(W, std::vector<TimeMs>{0, 2000}, order));
+    for (TimeMs t : {0, 1000, 2000}) {
+        game.tick(t);
+    }
+    EXPECT_EQ(order, (std::vector<PlayerId>{B, W, B, W, B}));
+}
+
+TEST_F(AIControllerTest, P5_SetFirstAIAppliesToEveryGame) {
+    std::vector<PlayerId> order;
+    GameController game{config};
+    game.attachAI(B, std::make_unique<ScriptedAI>(B, std::vector<TimeMs>{0}, order));
+    game.attachAI(W, std::make_unique<ScriptedAI>(W, std::vector<TimeMs>{0}, order));
+    game.setFirstAI(W);
+    game.tick(0);
+    game.restart();
+    game.tick(0);
+    EXPECT_EQ(order, (std::vector<PlayerId>{W, B, W, B}));
+}
+
+// T28：黑白、seed 與先後一起對調，結果要剛好互換，代表規則與 AI 沒有偏向任何一方
+TEST_F(AIControllerTest, P5_SwappingColorsAndOrderMirrorsTheGame) {
+    for (MatchMode mode : {MatchMode::TimeLimit, MatchMode::ScoreTarget}) {
+        auto play = [&](PlayerId x) {  // x：用 seed 21、先決策的一方
+            MatchConfig match;
+            match.mode = mode;
+            match.timeLimit = 60000;
+            GameController game{match};
+            game.attachAI(x, std::make_unique<AIEngine>(x, match, 21));
+            game.attachAI(opponent(x), std::make_unique<AIEngine>(opponent(x), match, 22));
+            game.setFirstAI(x);
+            for (TimeMs t = -match.countdown; !finished(game.viewFor(x).status) && t <= kMatchLimit; t += kTick) {
+                game.tick(t);
+            }
+            return game.viewFor(x);
+        };
+        const PlayerView black = play(B);
+        const PlayerView white = play(W);
+        ASSERT_TRUE(finished(black.status));
+        EXPECT_EQ(black.now, white.now);
+        EXPECT_EQ(black.scores[0], white.scores[1]);
+        EXPECT_EQ(black.scores[1], white.scores[0]);
+        for (int y = 0; y < Board::kSize; ++y) {
+            for (int x = 0; x < Board::kSize; ++x) {
+                const Cell c = black.board.at({x, y});
+                const Cell swapped = c == Cell::Black ? Cell::White : c == Cell::White ? Cell::Black : c;
+                ASSERT_EQ(swapped, white.board.at({x, y})) << x << "," << y;
+            }
+        }
+    }
 }
 
 TEST_F(AIControllerTest, G4_AIChoosesAgainAfterRestart) {

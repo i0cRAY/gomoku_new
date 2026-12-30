@@ -488,7 +488,7 @@ public:
 };
 ```
 
-AIEngine 只回傳「想做的動作」，由 GameController 的 `tick` 呼叫它，再把結果丟進 `submit`。所以 AI 一定會通過和玩家相同的規則檢查（spec A1）。兩方都是 AI 時（AI 對 AI 測試），同一次 `tick` 裡兩個 AI 的決策先後每次輪流，對局開始（含再來一局）的第一次 `tick` 由黑方先；否則先決策的一方永遠先搶到兩邊都想下的格子。亂數使用 `std::mt19937`，以建構時傳入的 seed 初始化（spec A11）。
+AIEngine 只回傳「想做的動作」，由 GameController 的 `tick` 呼叫它，再把結果丟進 `submit`。所以 AI 一定會通過和玩家相同的規則檢查（spec A1）。兩方都是 AI 時（AI 對 AI 測試），同一次 `tick` 裡兩個 AI 依序決策，後決策的一方看得到先決策的一方剛下的子。**只有兩方在同一次 `tick` 都送出動作（不論有沒有被拒絕）時，下一次 `tick` 才換對方先決策**；否則先後不變。不能改成每次 `tick` 都換：回能間隔、下子間隔都是偶數個 `tick`，每到這些時刻會永遠是同一方先（T28）。對局開始（含再來一局）由 `setFirstAI` 指定的一方先，預設黑方。亂數使用 `std::mt19937`，以建構時傳入的 seed 初始化（spec A11）。
 
 所有「下在某格」的候選都先排除對手的禁區（spec A5a），流程圖不另外畫出。
 
@@ -554,13 +554,14 @@ class AIEngine : public AIPlayer { ... };  // 遊戲本體使用的 AI
 
 // GameController
 void attachAI(PlayerId, std::unique_ptr<AIPlayer>);
+void setFirstAI(PlayerId);  // 兩方都是 AI 時，每局一開始先決策的一方，預設黑方；開局前呼叫
 std::array<std::unique_ptr<AIPlayer>, 2> ais;
 ```
 
 - `AIConfig::useSkills`（預設 `true`）：`false` 時 AI 不使用技能，`A15` 的保留能量也不考慮技能消耗，只給對戰工具的「無技能」跑分使用，遊戲本體一律是 `true`。
 - `BaselineAI`：T24 開始時把 AIEngine（含 `useSkills`，當時的保留能量規則是已刪除的 A9a）原樣複製一份，放在 `tools/ai_arena/baseline_ai.*`，之後不修改，只有對戰工具會用到。它只依賴 `gomoku_core`，同樣遵守 core 的限制（不用 Qt、不讀系統時間）。
 - `T25AI`：T25 完成時（commit `0b18323`）的 AIEngine 與 OpponentModel 原樣複製到 `tools/ai_arena/t25/`，放在 `namespace t25`，之後不修改，只有對戰工具會用到。AI 設定用 `t25::frozenConfig(useSkills)` 固定為 T25 當時的預設值（反應時間、`w`、棋型分數、`reserveEnergy = 2`、`countOpponentDestroy = true`），比賽規則（回能間隔、技能耗能等）仍取自 MatchConfig。`--reserve`、`--vcf-margin` 只影響 `new`。依賴與限制同 `BaselineAI`。
-- `tools/ai_arena`：命令列程式，連結 `gomoku_app`。每場用 GameController 加上 `attachAI` 跑，和人機模式走同一條路（tick 50 ms、兩方輪流先決策）；A 方每場輪流執黑、執白，第 g 場的 seed 由 `--seed` 與 g 決定，同樣的參數一定得到同樣的結果。每次呼叫 `decide` 都量兩種時間：CPU 時間用 POSIX 的 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，不計程式被系統切走的時間，報 99.99 百分位數（nearest-rank，spec §11 的門檻）與最長；實際經過時間用 `std::chrono::steady_clock`，報平均與最長。沒有 `CLOCK_THREAD_CPUTIME_ID` 的平台（Windows）以實際時間代替，並在輸出標明。兩者都只在工具裡使用，不進 core。
+- `tools/ai_arena`：命令列程式，連結 `gomoku_app`。每場用 GameController 加上 `attachAI` 跑，和人機模式走同一條路（tick 50 ms、兩方輪流先決策）；A 方每場輪流執黑、執白，開局先決策的一方每兩場換一次（黑、黑、白、白），所以每 4 場涵蓋所有組合，第 g 場的 seed 由 `--seed` 與 g 決定，同樣的參數一定得到同樣的結果。每次呼叫 `decide` 都量兩種時間：CPU 時間用 POSIX 的 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，不計程式被系統切走的時間，報 99.99 百分位數（nearest-rank，spec §11 的門檻）與最長；實際經過時間用 `std::chrono::steady_clock`，報平均與最長。沒有 `CLOCK_THREAD_CPUTIME_ID` 的平台（Windows）以實際時間代替，並在輸出標明。兩者都只在工具裡使用，不進 core。
 
 AI 決策流程（對應 spec A4–A20，順序 A4 → A5 → A8a → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a））：
 

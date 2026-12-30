@@ -331,6 +331,9 @@ std::string arenaUsage() {
            "預設：400 場、兩種模式、seed 1、不用技能、A 為 new、B 為 baseline\n";
 }
 
+PlayerId arenaColorOfA(int game) { return game % 2 == 0 ? PlayerId::Black : PlayerId::White; }
+PlayerId arenaFirstAI(int game) { return game / 2 % 2 == 0 ? PlayerId::Black : PlayerId::White; }
+
 ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
     ArenaResult result;
     std::mt19937 seeds(options.seed);  // 第 g 場的 seed 由 --seed 與 g 決定
@@ -339,7 +342,7 @@ ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
     for (int g = 0; g < options.games; ++g) {
         MatchConfig match;
         match.mode = mode;
-        const PlayerId a = g % 2 == 0 ? PlayerId::Black : PlayerId::White;  // A 方輪流執黑、執白
+        const PlayerId a = arenaColorOfA(g);
         const PlayerId b = opponent(a);
         const std::uint32_t seedA = seeds();
         const std::uint32_t seedB = seeds();
@@ -352,6 +355,7 @@ ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
         MeasuredAI& watchB = *aiB;
         controller.attachAI(a, std::move(aiA));  // 和人機模式同一條路：A2a 選技能、每次 tick 決策（design §4.8）
         controller.attachAI(b, std::move(aiB));
+        controller.setFirstAI(arenaFirstAI(g));
 
         for (TimeMs now = -match.countdown; now <= kMatchLimit && !finished(controller.viewFor(a).status);
              now += kTick) {

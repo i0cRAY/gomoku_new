@@ -58,6 +58,10 @@ struct ArenaResult {
     double points() const { return wins + 0.5 * draws; }  // 勝 1、和 0.5
 };
 
+// 第 game 場（從 0 起算）A 方的顏色與開局先決策的一方；每 4 場涵蓋所有組合（design §4.8）
+PlayerId arenaColorOfA(int game);
+PlayerId arenaFirstAI(int game);
+
 ArenaResult runArena(const ArenaOptions&, MatchMode);
 
 struct RateInterval {

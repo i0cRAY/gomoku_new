@@ -35,6 +35,8 @@ public:
     // M1：由 AI 操作這一方。技能選擇階段自動選技能並確定（A2a）；對局中每次 tick 決策，
     // 動作一律經過 submit（A1），AI 只拿得到 viewFor(這一方)（A3、E5）
     void attachAI(PlayerId, std::unique_ptr<AIPlayer>);
+    // 兩方都是 AI 時，每局一開始先決策的一方，預設黑方；開局前呼叫（design §4.8）
+    void setFirstAI(PlayerId);
 
 private:
     void advanceTo(TimeMs now);
@@ -72,5 +74,6 @@ private:
     bool overtime = false;                          // W10
     std::optional<std::array<int, 2>> boardScores;  // W11：用盤面分決勝時才有值
     std::array<std::unique_ptr<AIPlayer>, 2> ais{};
-    PlayerId firstAI = PlayerId::Black;  // 兩方都是 AI 時，這次 tick 先決策的一方（每次輪流，design §4.8）
+    PlayerId openingAI = PlayerId::Black;  // 每局一開始先決策的一方
+    PlayerId firstAI = PlayerId::Black;    // 兩方都是 AI 時，這次 tick 先決策的一方（design §4.8）
 };
