@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <set>
 #include <utility>
 
@@ -19,7 +20,21 @@ MatchConfig matchOf(const AIConfig& ai, const SkillConfig& skill) {
 
 constexpr double kWeight = 0.8;
 
-AIEngine blackEngine(std::uint32_t seed = 1, PatternScores scores = {}) {
+// 只看棋型：連線潛力設為 0，分數就是評分表的值
+PatternScores patternsOnly() {
+    PatternScores scores;
+    scores.potential = {};
+    return scores;
+}
+
+// 只看連線潛力：棋型分數都設為 0
+PatternScores potentialOnly() {
+    PatternScores scores{0, 0, 0, 0, 0, 0, 0, 0};
+    scores.potential = {0, 4, 16, 48, 48};
+    return scores;
+}
+
+AIEngine blackEngine(std::uint32_t seed = 1, PatternScores scores = patternsOnly()) {
     AIConfig config;
     config.defenseWeight = kWeight;
     config.scores = scores;
@@ -30,6 +45,11 @@ AIEngine blackEngine(std::uint32_t seed = 1, PatternScores scores = {}) {
 double scoreOnRow(std::string_view row, int x) {
     const Board board = boardFromRows({"", "", "", "", "", "", "", row});
     return blackEngine().score(board, {x, 7});
+}
+
+double potentialOnRow(std::string_view row, int x) {
+    const Board board = boardFromRows({"", "", "", "", "", "", "", row});
+    return blackEngine(1, potentialOnly()).score(board, {x, 7});
 }
 
 }  // namespace
@@ -87,11 +107,46 @@ TEST(ScoreTest, A10_DefenseBonusAlsoWeighted) {
 }
 
 TEST(ScoreTest, A10_ScoresComeFromConfig) {
-    PatternScores scores;
+    PatternScores scores = patternsOnly();
     scores.openFour = 5;
     const AIEngine engine = blackEngine(1, scores);
     const Board board = boardFromRows({"", "", "", "", "", "", "", "..XXX...."});
     EXPECT_DOUBLE_EQ(engine.score(board, {5, 7}), 5);
+}
+
+// ---- A10：連線潛力 ----
+
+TEST(ScoreTest, A10_PotentialTable) {
+    EXPECT_EQ(PatternScores{}.potential, (std::array<int, 5>{0, 4, 16, 48, 48}));
+}
+
+TEST(ScoreTest, A10_PotentialAddsUpWindowsByOwnStones) {
+    // 包含 x = 5 的五格有 5 組（從 x = 1..5 開始）
+    EXPECT_DOUBLE_EQ(potentialOnRow(".........", 5), 0);
+    EXPECT_DOUBLE_EQ(potentialOnRow("....X....", 5), 4 * 4);             // 4 組有 1 子
+    EXPECT_DOUBLE_EQ(potentialOnRow("...XX....", 5), 3 * 16 + 4);        // 3 組有 2 子、1 組有 1 子
+    EXPECT_DOUBLE_EQ(potentialOnRow("..XXX....", 5), 2 * 48 + 16 + 4);   // 2 組有 3 子
+    EXPECT_DOUBLE_EQ(potentialOnRow(".XXXX....", 5), 48 + 48 + 16 + 4);  // 4 子和 3 子同分
+}
+
+TEST(ScoreTest, A10_A13_PotentialSkipsBlockedWindows) {
+    EXPECT_DOUBLE_EQ(potentialOnRow("..#.X....", 5), 2 * 4);  // 已摧毀的格子擋掉從 x = 1、2 開始的兩組
+    EXPECT_DOUBLE_EQ(potentialOnRow("X........", 1), 4);      // 碰到邊界，只有從 x = 0 開始的一組有子
+    // 白子擋掉黑方兩組；白方自己（防守）只有從 x = 1、2 開始的兩組，但都含黑子
+    EXPECT_DOUBLE_EQ(potentialOnRow("..O.X....", 5), 2 * 4);
+}
+
+TEST(ScoreTest, A10_PotentialAddsDirectionsAndWeighsDefense) {
+    const Board board = boardFromRows({"", "", "", "", "", "", ".....O", "....X....", "", ""});
+    // 橫向黑方 4 組 1 子；直向白方 4 組 1 子，乘以 w
+    EXPECT_DOUBLE_EQ(blackEngine(1, potentialOnly()).score(board, {5, 7}), 16 + 16 * kWeight);
+}
+
+TEST(ScoreTest, A10_PotentialComesFromConfig) {
+    PatternScores scores = potentialOnly();
+    scores.potential = {1, 0, 0, 0, 0};
+    // 空棋盤：四個方向各 5 組，攻守各算一次
+    EXPECT_DOUBLE_EQ(blackEngine(1, scores).score(Board{}, {7, 7}), 20 + 20 * kWeight);
 }
 
 // ---- A11、A12：挑選位置 ----

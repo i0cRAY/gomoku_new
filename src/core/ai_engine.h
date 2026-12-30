@@ -50,6 +50,7 @@ private:
     };
 
     double sideScore(const Board&, Pos, PlayerId) const;
+    int potential(const Board&, Pos, PlayerId) const;  // A10 連線潛力；pos 必須是空格
     bool canPlace(const PlayerView&) const;
     bool skillReady(const PlayerView&, SkillId) const;
     bool skillReadyWithSpare(const PlayerView&, SkillId) const;  // 用完還留 1 格可以下子（A8b）

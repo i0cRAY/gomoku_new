@@ -740,7 +740,7 @@ std::optional<Pos> AIEngine::highestScore(const Board& board, const std::vector<
     return best;
 }
 
-// 某一方假設下在 pos 時，四個方向的棋型分數總和；兩個以上方向達到活三或更強時加上雙活三分數
+// 某一方假設下在 pos 時，四個方向的棋型分數總和；兩個以上方向達到活三或更強時加上雙活三分數；最後加上連線潛力
 double AIEngine::sideScore(const Board& board, Pos pos, PlayerId player) const {
     double total = 0.0;
     int strongDirections = 0;
@@ -754,6 +754,29 @@ double AIEngine::sideScore(const Board& board, Pos pos, PlayerId player) const {
     }
     if (strongDirections >= 2) {
         total += scores.doubleThreeBonus;
+    }
+    return total + potential(board, pos, player);
+}
+
+// A10 連線潛力：包含 pos 的每組連續五格，沒有另一方棋子、已摧毀的格子且不超出棋盤時，依其中已有的 player 棋子數加分
+int AIEngine::potential(const Board& board, Pos pos, PlayerId player) const {
+    constexpr int kWindow = 5;  // spec W1
+    const Cell own = stoneOf(player);
+    int total = 0;
+    for (const Direction& d : kDirections) {
+        for (int offset = 0; offset < kWindow; ++offset) {
+            std::size_t stones = 0;
+            bool open = true;
+            for (int i = 0; i < kWindow && open; ++i) {
+                const Pos p{pos.x + d.dx * (i - offset), pos.y + d.dy * (i - offset)};
+                const bool isOwn = board.inBounds(p) && board.at(p) == own;
+                stones += isOwn ? 1 : 0;
+                open = isOwn || (board.inBounds(p) && board.isEmpty(p));
+            }
+            if (open) {
+                total += scores.potential[stones];
+            }
+        }
     }
     return total;
 }

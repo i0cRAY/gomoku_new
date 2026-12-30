@@ -46,6 +46,8 @@ struct PatternScores {
     int three = 100;
     int openTwo = 100;
     int two = 10;
+    // 連線潛力：包含該格、沒被擋住的五格內已有幾顆該方棋子 → 加分 ⚠️待確認
+    std::array<int, 5> potential{0, 4, 16, 48, 48};
 };
 
 // spec A2 的決策時機。決策選了下子但不能下時，下一次決策的時間：

@@ -130,6 +130,14 @@ TEST(ArenaArgsTest, Spec11_ParsesFrozenT30) {
     EXPECT_EQ(options->b, ArenaEngine::T30);
 }
 
+TEST(ArenaArgsTest, Spec11_ParsesFrozenT31) {
+    std::string error;
+    const auto options = parseArenaArgs({"--a", "t31", "--b", "t31"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->a, ArenaEngine::T31);
+    EXPECT_EQ(options->b, ArenaEngine::T31);
+}
+
 TEST(ArenaArgsTest, Spec11_ParsesJobs) {
     std::string error;
     EXPECT_EQ(parseArenaArgs({}, error)->jobs, 1);
@@ -299,20 +307,7 @@ TEST(ArenaRunTest, A15_ReserveOptionChangesNewEngineOnly) {
     keep.reserve = 9;  // 幾乎不下不緊急的棋
     const ArenaResult held = runArena(keep, MatchMode::ScoreTarget);
     const ArenaResult normal = runArena(twoGames(ArenaSkill::None), MatchMode::ScoreTarget);
-    EXPECT_NE(held.a.score * 1000 + held.b.score, normal.a.score * 1000 + normal.b.score);
-}
-
-// 固定 R = 2 就是 T27 的規則：new 和凍結的 T27 除了 A15 以外沒有差別（T30）
-TEST(ArenaRunTest, A15_FixedReserveTwoMatchesFrozenT27) {
-    ArenaOptions fixed = twoGames(ArenaSkill::None);
-    fixed.reserve = 2;
-    ArenaOptions frozen = twoGames(ArenaSkill::None);
-    frozen.a = ArenaEngine::T27;
-    const ArenaResult a = runArena(fixed, MatchMode::ScoreTarget);
-    const ArenaResult b = runArena(frozen, MatchMode::ScoreTarget);
-    EXPECT_EQ(a.a.score, b.a.score);
-    EXPECT_EQ(a.b.score, b.b.score);
-    EXPECT_EQ(a.a.decisions, b.a.decisions);
+    EXPECT_NE(held.a.decisions, normal.a.decisions);  // 比決策次數：達分模式的總分容易剛好相同
 }
 
 // ---- 凍結的 T25（T26a） ----
@@ -406,6 +401,22 @@ TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT27) {
 TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT30) {
     ArenaOptions plain = twoGames(ArenaSkill::None);
     plain.a = ArenaEngine::T30;
+    ArenaOptions tuned = plain;
+    tuned.reserve = 9;
+    tuned.vcfMargin = 10;
+    tuned.reaction = 250;
+    tuned.timing = DecisionTiming::Fixed;  // 凍結的設定是 ready
+    const ArenaResult x = runArena(plain, MatchMode::ScoreTarget);
+    const ArenaResult y = runArena(tuned, MatchMode::ScoreTarget);
+    EXPECT_EQ(x.a.score, y.a.score);
+    EXPECT_EQ(x.b.score, y.b.score);
+    EXPECT_EQ(x.a.decisions, y.a.decisions);
+    EXPECT_EQ(x.wins, y.wins);
+}
+
+TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT31) {
+    ArenaOptions plain = twoGames(ArenaSkill::None);
+    plain.a = ArenaEngine::T31;
     ArenaOptions tuned = plain;
     tuned.reserve = 9;
     tuned.vcfMargin = 10;
