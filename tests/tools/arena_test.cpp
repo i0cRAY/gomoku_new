@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -463,3 +465,158 @@ TEST(ArenaRunTest, A2_TimingOptionsChangeNewEngine) {
     EXPECT_EQ(changed.unfinished, 0);
 }
 
+// ---- 隨機開局（T33a） ----
+
+namespace {
+
+// 每次都回傳同一個動作的假 AI
+class FixedAI : public AIPlayer {
+public:
+    explicit FixedAI(std::optional<Action> action) : action(std::move(action)) {}
+    SkillId chooseSkill() override { return SkillId::Destroy; }
+    std::optional<Action> decide(const PlayerView&) override { return action; }
+    void newGame() override {}
+
+private:
+    std::optional<Action> action;
+};
+
+std::unique_ptr<AIPlayer> placerAt(Pos p) {
+    return std::make_unique<FixedAI>(PlaceAction{PlayerId::Black, p});
+}
+
+Pos placed(const std::optional<Action>& action) {
+    return std::get<PlaceAction>(action.value()).pos;
+}
+
+constexpr Pos kCorner{0, 0};  // 中央 7×7 之外
+
+bool inCenterArea(Pos p) {
+    return p.x >= 4 && p.x <= 10 && p.y >= 4 && p.y <= 10;
+}
+
+}  // namespace
+
+TEST(ArenaOpeningTest, Spec11_ReplacesOnlyFirstStones) {
+    const auto ai = withRandomOpening(placerAt(kCorner), 2, 1);
+    PlayerView view;
+    const Pos first = placed(ai->decide(view));
+    EXPECT_TRUE(inCenterArea(first));
+    view.board.set(first, Cell::Black);
+    const Pos second = placed(ai->decide(view));
+    EXPECT_TRUE(inCenterArea(second));
+    EXPECT_FALSE(second == first);
+    EXPECT_EQ(placed(ai->decide(view)), kCorner);
+}
+
+TEST(ArenaOpeningTest, Spec11_ZeroStonesKeepsActions) {
+    EXPECT_EQ(placed(withRandomOpening(placerAt(kCorner), 0, 1)->decide(PlayerView{})), kCorner);
+}
+
+TEST(ArenaOpeningTest, Spec11_AvoidsOccupiedCellsAndOpponentZones) {
+    PlayerView view;  // 中央 7×7 只剩 (4,4)、(5,4)、(6,4) 三格空格
+    for (int y = 4; y <= 10; ++y) {
+        for (int x = 4; x <= 10; ++x) {
+            if (y != 4 || x > 6) {
+                view.board.set({x, y}, x % 2 == 0 ? Cell::White : Cell::Destroyed);
+            }
+        }
+    }
+    view.now = 1000;
+    view.zones.push_back({{4, 4}, PlayerId::White, 2000});  // 對手的禁區：不能下
+    view.zones.push_back({{6, 4}, PlayerId::Black, 2000});  // 自己的禁區：可以下
+    std::set<int> columns;
+    for (std::uint32_t seed = 0; seed < 40; ++seed) {
+        const Pos p = placed(withRandomOpening(placerAt(kCorner), 1, seed)->decide(view));
+        EXPECT_EQ(p.y, 4);
+        columns.insert(p.x);
+    }
+    EXPECT_EQ(columns, (std::set<int>{5, 6}));
+}
+
+TEST(ArenaOpeningTest, Spec11_KeepsActionWhenCenterIsFull) {
+    PlayerView view;
+    for (int y = 4; y <= 10; ++y) {
+        for (int x = 4; x <= 10; ++x) {
+            view.board.set({x, y}, Cell::Destroyed);
+        }
+    }
+    EXPECT_EQ(placed(withRandomOpening(placerAt(kCorner), 1, 1)->decide(view)), kCorner);
+}
+
+TEST(ArenaOpeningTest, Spec11_OtherDecisionsPassThrough) {
+    EXPECT_EQ(withRandomOpening(std::make_unique<FixedAI>(std::nullopt), 2, 1)->decide(PlayerView{}), std::nullopt);
+    const auto skill = withRandomOpening(
+        std::make_unique<FixedAI>(SkillAction{PlayerId::Black, SkillId::Destroy, kCorner}), 2, 1);
+    EXPECT_TRUE(std::holds_alternative<SkillAction>(skill->decide(PlayerView{}).value()));
+    EXPECT_EQ(skill->chooseSkill(), SkillId::Destroy);
+}
+
+TEST(ArenaOpeningTest, Spec11_FourGamesShareOneOpening) {
+    for (int g = 1; g < 4; ++g) {
+        EXPECT_EQ(arenaOpeningSeed(1, g, PlayerId::Black), arenaOpeningSeed(1, 0, PlayerId::Black));
+    }
+    EXPECT_NE(arenaOpeningSeed(1, 4, PlayerId::Black), arenaOpeningSeed(1, 0, PlayerId::Black));
+    EXPECT_NE(arenaOpeningSeed(1, 0, PlayerId::White), arenaOpeningSeed(1, 0, PlayerId::Black));
+    EXPECT_NE(arenaOpeningSeed(2, 0, PlayerId::Black), arenaOpeningSeed(1, 0, PlayerId::Black));
+}
+
+TEST(ArenaRateTest, Spec11_IntervalUsesOpeningsAsUnits) {
+    // 兩個開局，各 4 場：一個全勝、一個全敗。誤差 = 1.96 × √(2 × (2² + 2²)) ÷ 8 = 0.98
+    const RateInterval split = openingWinRate({4.0, 0.0}, 8);
+    EXPECT_DOUBLE_EQ(split.rate, 0.5);
+    EXPECT_NEAR(split.low, 0.0, 0.021);
+    EXPECT_NEAR(split.high, 1.0, 0.021);
+    // 每個開局都 2 勝 2 敗：開局之間沒有差異
+    const RateInterval same = openingWinRate({2.0, 2.0, 2.0}, 12);
+    EXPECT_DOUBLE_EQ(same.low, 0.5);
+    EXPECT_DOUBLE_EQ(same.high, 0.5);
+}
+
+TEST(ArenaRateTest, Spec11_IntervalHandlesPartialLastOpening) {
+    // 最後一個開局只有 2 場：rate = 4/6；偏差 3 − 4 × 2/3 = 1/3、1 − 2 × 2/3 = −1/3
+    const RateInterval r = openingWinRate({3.0, 1.0}, 6);
+    EXPECT_NEAR(r.rate, 4.0 / 6, 1e-12);
+    EXPECT_NEAR(r.rate - r.low, 1.96 * (2.0 / 3) / 6, 1e-9);
+}
+
+TEST(ArenaRateTest, Spec11_IntervalFallsBackWithSingleOpening) {
+    EXPECT_DOUBLE_EQ(openingWinRate({3.0}, 4).low, winRate(3.0, 4).low);
+    EXPECT_DOUBLE_EQ(openingWinRate({}, 0).rate, 0.0);
+}
+
+TEST(ArenaArgsTest, Spec11_ParsesOpening) {
+    std::string error;
+    EXPECT_EQ(parseArenaArgs({}, error)->opening, 2);
+    EXPECT_EQ(parseArenaArgs({"--opening", "0"}, error)->opening, 0);
+    EXPECT_FALSE(parseArenaArgs({"--opening", "-1"}, error).has_value());
+}
+
+TEST(ArenaRunTest, Spec11_ResultRecordsPointsPerOpening) {
+    ArenaOptions options = twoGames(ArenaSkill::None);
+    options.games = 6;
+    options.jobs = 6;
+    const ArenaResult result = runArena(options, MatchMode::ScoreTarget);
+    ASSERT_EQ(result.openingPoints.size(), 2u);
+    EXPECT_DOUBLE_EQ(result.openingPoints[0] + result.openingPoints[1], result.points());
+    EXPECT_TRUE(result.a.rejections.empty());
+    EXPECT_TRUE(result.b.rejections.empty());
+}
+
+TEST(ArenaRunTest, Spec11_OpeningChangesGames) {
+    ArenaOptions empty = twoGames(ArenaSkill::None);
+    empty.opening = 0;
+    EXPECT_NE(runArena(empty, MatchMode::ScoreTarget).a.decisions,
+              runArena(twoGames(ArenaSkill::None), MatchMode::ScoreTarget).a.decisions);
+}
+
+TEST(ArenaFormatTest, Spec11_ReportUsesOpeningInterval) {
+    ArenaResult result;
+    result.games = 12;
+    result.wins = 6;
+    result.losses = 6;
+    result.openingPoints = {2.0, 2.0, 2.0};
+    const std::string text = formatResult(twoGames(ArenaSkill::None), MatchMode::TimeLimit, result);
+    EXPECT_NE(text.find("50.0%–50.0%"), std::string::npos) << text;
+    EXPECT_NE(text.find("開局 2 子隨機"), std::string::npos) << text;
+}

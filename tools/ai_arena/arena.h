@@ -2,10 +2,12 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "core/ai_player.h"
 #include "core/config.h"
 #include "core/types.h"
 
@@ -20,6 +22,7 @@ struct ArenaOptions {
     std::vector<MatchMode> modes{MatchMode::TimeLimit, MatchMode::ScoreTarget};
     std::uint32_t seed = 1;
     int jobs = 1;  // 同時跑幾場；只影響速度與量到的時間，不影響勝負（design §4.8）
+    int opening = 2;  // 雙方各自的前幾子隨機下在中央（spec §11）；0：從空盤照常開始
     ArenaSkill skill = ArenaSkill::None;
     ArenaEngine a = ArenaEngine::New;
     ArenaEngine b = ArenaEngine::Baseline;
@@ -53,6 +56,7 @@ struct ArenaResult {
     double blackPoints = 0.0;
     int whiteGames = 0;
     double whitePoints = 0.0;
+    std::vector<double> openingPoints;  // A 方在每個開局（4 場一組）的得分
     SideStats a;
     SideStats b;
 
@@ -62,6 +66,11 @@ struct ArenaResult {
 // 第 game 場（從 0 起算）A 方的顏色與開局先決策的一方；每 4 場涵蓋所有組合（design §4.8）
 PlayerId arenaColorOfA(int game);
 PlayerId arenaFirstAI(int game);
+
+// 隨機開局（spec §11）：inner 決定下子時，前 stones 子改下在中央 7×7 內隨機的可下空格；沒有可下的格子時不改
+std::unique_ptr<AIPlayer> withRandomOpening(std::unique_ptr<AIPlayer> inner, int stones, std::uint32_t seed);
+// 同一組 4 場（每種顏色與先後組合）的開局相同
+std::uint32_t arenaOpeningSeed(std::uint32_t seed, int game, PlayerId);
 
 ArenaResult runArena(const ArenaOptions&, MatchMode);
 
@@ -73,6 +82,9 @@ struct RateInterval {
 
 // 勝率（和局算半場）與 95% 信賴區間：rate ± 1.96 × √(rate × (1 − rate) ÷ games)，截在 0–1
 RateInterval winRate(double points, int games);
+
+// 以開局為單位的 95% 信賴區間（spec §11、design §4.8）：每個開局 4 場，最後一個可以不滿；不到 2 個開局時同 winRate
+RateInterval openingWinRate(const std::vector<double>& openingPoints, int games);
 
 // nearest-rank 百分位數，p 為 0–1；沒有資料時回傳 0
 float percentile(std::vector<float> values, double p);

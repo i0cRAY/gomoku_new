@@ -12,6 +12,7 @@
 #include <random>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include "app/game_clock.h"
 #include "app/game_controller.h"
@@ -41,6 +42,7 @@ private:
     ArenaResult& result;
 };
 
+constexpr int kGamesPerOpening = 4;  // 每個開局：A 方的顏色 × 誰先決策（design §4.8）
 constexpr TimeMs kTick = GameClock::kTickInterval;  // 和正式程式相同（design §4.7）
 constexpr TimeMs kMatchLimit = 30 * 60 * 1000;  // spec §11：每場模擬時間上限 30 分鐘
 constexpr double kZ95 = 1.96;
@@ -112,6 +114,53 @@ private:
     SideStats& stats;
     int lastCharges = 0;
     bool lastDestroyUsed = false;
+};
+
+// 隨機開局（spec §11）：只換位置，何時下由 inner 決定
+class RandomOpeningAI : public AIPlayer {
+public:
+    RandomOpeningAI(std::unique_ptr<AIPlayer> inner, int stones, std::uint32_t seed)
+        : inner(std::move(inner)), stones(stones), rng(seed) {}
+
+    SkillId chooseSkill() override { return inner->chooseSkill(); }
+    void newGame() override { inner->newGame(); }
+
+    std::optional<Action> decide(const PlayerView& view) override {
+        std::optional<Action> action = inner->decide(view);
+        if (stones <= 0 || !action || !std::holds_alternative<PlaceAction>(*action)) {
+            return action;
+        }
+        --stones;
+        if (const std::vector<Pos> cells = openCells(view); !cells.empty()) {
+            std::uniform_int_distribution<std::size_t> pick(0, cells.size() - 1);
+            action = PlaceAction{view.me, cells[pick(rng)]};
+        }
+        return action;
+    }
+
+private:
+    static constexpr int kRadius = 3;  // 中央 7×7
+
+    static std::vector<Pos> openCells(const PlayerView& view) {
+        constexpr int kCenter = Board::kSize / 2;
+        std::vector<Pos> cells;
+        for (int y = kCenter - kRadius; y <= kCenter + kRadius; ++y) {
+            for (int x = kCenter - kRadius; x <= kCenter + kRadius; ++x) {
+                const Pos p{x, y};
+                const bool forbidden = std::any_of(view.zones.begin(), view.zones.end(), [&](const ZoneCell& zone) {
+                    return zone.owner != view.me && view.now < zone.expiresAt && zone.pos == p;
+                });
+                if (view.board.isEmpty(p) && !forbidden) {
+                    cells.push_back(p);
+                }
+            }
+        }
+        return cells;
+    }
+
+    std::unique_ptr<AIPlayer> inner;
+    int stones;  // 還要換幾子
+    std::mt19937 rng;
 };
 
 std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const MatchConfig& match,
@@ -286,6 +335,13 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
                 return std::nullopt;
             }
             options.jobs = *n;
+        } else if (flag == "--opening") {
+            const auto n = parsePositive(value);
+            if (!n) {
+                error = "--opening 必須是非負整數";
+                return std::nullopt;
+            }
+            options.opening = *n;
         } else if (flag == "--seed") {
             const auto n = parsePositive(value);
             if (!n) {
@@ -363,10 +419,10 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
 std::string arenaUsage() {
     return "用法：ai_arena [--games N] [--mode time|score|both] [--seed S]\n"
            "               [--skill none|random|dominate|destroy] [--a E] [--b E]（E：new、baseline、t25、t26、t27、t30、t31、t32）\n"
-           "               [--jobs J]（同時跑幾場，不影響勝負）\n"
+           "               [--jobs J]（同時跑幾場，不影響勝負）[--opening N]（雙方前 N 子隨機，spec §11）\n"
            "               [--reserve R]（new 改用固定的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
            "               [--reaction N]（new 的反應時間 ms，spec A2）[--timing fixed|cooldown|ready]（new 的決策時機）\n"
-           "預設：400 場、兩種模式、seed 1、不用技能、A 為 new、B 為 baseline\n";
+           "預設：400 場、兩種模式、seed 1、前 2 子隨機、不用技能、A 為 new、B 為 baseline\n";
 }
 
 PlayerId arenaColorOfA(int game) { return game % 2 == 0 ? PlayerId::Black : PlayerId::White; }
@@ -389,8 +445,12 @@ ArenaResult playGame(const ArenaOptions& options, MatchMode mode, int g, const s
     auto aiB = std::make_unique<MeasuredAI>(makeEngine(options.b, b, match, options, seeds[1]), forced, result.b);
     MeasuredAI& watchA = *aiA;
     MeasuredAI& watchB = *aiB;
-    controller.attachAI(a, std::move(aiA));  // 和人機模式同一條路：A2a 選技能、每次 tick 決策（design §4.8）
-    controller.attachAI(b, std::move(aiB));
+    auto attach = [&](PlayerId player, std::unique_ptr<AIPlayer> ai) {
+        controller.attachAI(player, withRandomOpening(std::move(ai), options.opening,
+                                                      arenaOpeningSeed(options.seed, g, player)));
+    };
+    attach(a, std::move(aiA));  // 和人機模式同一條路：A2a 選技能、每次 tick 決策（design §4.8）
+    attach(b, std::move(aiB));
     controller.setFirstAI(arenaFirstAI(g));
 
     for (TimeMs now = -match.countdown; now <= kMatchLimit && !finished(controller.viewFor(a).status);
@@ -457,6 +517,18 @@ void addGame(ArenaResult& total, const ArenaResult& game) {
 
 }  // namespace
 
+std::unique_ptr<AIPlayer> withRandomOpening(std::unique_ptr<AIPlayer> inner, int stones, std::uint32_t seed) {
+    return std::make_unique<RandomOpeningAI>(std::move(inner), stones, seed);
+}
+
+std::uint32_t arenaOpeningSeed(std::uint32_t seed, int game, PlayerId player) {
+    std::seed_seq sequence{seed, static_cast<std::uint32_t>(game / kGamesPerOpening),
+                           static_cast<std::uint32_t>(player)};
+    std::array<std::uint32_t, 1> out{};
+    sequence.generate(out.begin(), out.end());
+    return out[0];
+}
+
 ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
     const auto count = static_cast<std::size_t>(std::max(options.games, 0));
     std::mt19937 rng(options.seed);  // 第 g 場的 seed 由 --seed 與 g 決定，開跑前先全部取好
@@ -483,8 +555,10 @@ ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
     }
 
     ArenaResult result;
-    for (const ArenaResult& game : games) {
-        addGame(result, game);  // 依場次順序合併，結果和 jobs 無關
+    result.openingPoints.resize((count + kGamesPerOpening - 1) / kGamesPerOpening);
+    for (std::size_t g = 0; g < count; ++g) {
+        addGame(result, games[g]);  // 依場次順序合併，結果和 jobs 無關
+        result.openingPoints[g / kGamesPerOpening] += games[g].points();
     }
     return result;
 }
@@ -495,6 +569,28 @@ RateInterval winRate(double points, int games) {
     }
     const double rate = points / games;
     const double margin = kZ95 * std::sqrt(rate * (1.0 - rate) / games);
+    return {rate, std::max(0.0, rate - margin), std::min(1.0, rate + margin)};
+}
+
+RateInterval openingWinRate(const std::vector<double>& openingPoints, int games) {
+    double points = 0.0;
+    for (double p : openingPoints) {
+        points += p;
+    }
+    if (openingPoints.size() < 2) {
+        return winRate(points, games);
+    }
+    const double rate = points / games;
+    double squares = 0.0;
+    int left = games;
+    for (double p : openingPoints) {
+        const int size = std::min(left, kGamesPerOpening);  // 最後一個開局可以不滿
+        left -= size;
+        const double deviation = p - rate * size;
+        squares += deviation * deviation;
+    }
+    const double count = static_cast<double>(openingPoints.size());
+    const double margin = kZ95 * std::sqrt(count / (count - 1.0) * squares) / games;
     return {rate, std::max(0.0, rate - margin), std::min(1.0, rate + margin)};
 }
 
@@ -510,13 +606,14 @@ float percentile(std::vector<float> values, double p) {
 }
 
 std::string formatResult(const ArenaOptions& options, MatchMode mode, const ArenaResult& r) {
-    const RateInterval total = winRate(r.points(), r.games);
+    const RateInterval total =
+        r.openingPoints.empty() ? winRate(r.points(), r.games) : openingWinRate(r.openingPoints, r.games);
     const double games = std::max(r.games, 1);
     char buffer[512];
     std::string text;
 
-    std::snprintf(buffer, sizeof buffer, "== %s | A=%s 對 B=%s | 技能 %s | %d 場 | seed %u%s ==\n", modeName(mode),
-                  engineName(options.a), engineName(options.b), skillName(options.skill), r.games, options.seed,
+    std::snprintf(buffer, sizeof buffer, "== %s | A=%s 對 B=%s | 技能 %s | %d 場 | seed %u | 開局 %d 子隨機%s ==\n", modeName(mode),
+                  engineName(options.a), engineName(options.b), skillName(options.skill), r.games, options.seed, options.opening,
                   ((options.reserve ? " | R " + std::to_string(*options.reserve) : std::string()) +
                    (options.vcfMargin ? " | vcf-margin " + std::to_string(*options.vcfMargin) : std::string()) +
                    (options.reaction ? " | reaction " + std::to_string(*options.reaction) : std::string()) +
