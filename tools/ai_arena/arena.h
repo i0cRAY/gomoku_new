@@ -11,14 +11,15 @@
 
 // AI 對戰跑分（spec §11、design §4.8）：A、B 兩個 AI 用 GameController 對戰，統計 A 方的勝率
 
-// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25、t26：凍結的 T25AI（T26a）、T26AI（T27）
-enum class ArenaEngine { New, Baseline, T25, T26 };
+// new：目前的 AIEngine；baseline：凍結的 BaselineAI（T24）；t25、t26、t27：凍結的 T25AI（T26a）、T26AI（T27）、T27AI（T29）
+enum class ArenaEngine { New, Baseline, T25, T26, T27 };
 enum class ArenaSkill { None, Random, Dominate, Destroy };  // none：雙方都不用技能（AIConfig::useSkills = false）
 
 struct ArenaOptions {
     int games = 400;
     std::vector<MatchMode> modes{MatchMode::TimeLimit, MatchMode::ScoreTarget};
     std::uint32_t seed = 1;
+    int jobs = 1;  // 同時跑幾場；只影響速度與量到的時間，不影響勝負（design §4.8）
     ArenaSkill skill = ArenaSkill::None;
     ArenaEngine a = ArenaEngine::New;
     ArenaEngine b = ArenaEngine::Baseline;

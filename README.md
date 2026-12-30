@@ -88,7 +88,7 @@ ctest --test-dir build --output-on-failure   # 測試（沒有螢幕的環境請
 
 ## AI 對戰跑分
 
-`ai_arena` 讓目前的 AI（`new`）和凍結的基準 AI（`baseline`，T24 時的版本）大量對戰，用來判斷 AI 有沒有變強（spec §11）；也可以和凍結的前一版（`t25`、`t26`，T25、T26 時的版本）直接對打。規則和人機模式完全相同，只是時間用模擬的，所以一場只要零點幾秒。請用 Release 建置：
+`ai_arena` 讓目前的 AI（`new`）和凍結的基準 AI（`baseline`，T24 時的版本）大量對戰，用來觀察 AI 的進步；也可以和凍結的前一版（`t25`、`t26`、`t27`，T25、T26、T27 時的版本）直接對打，這也是目前判斷的門檻。規則和人機模式完全相同，只是時間用模擬的，所以一場只要零點幾秒。請用 Release 建置：
 
 ```bash
 cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -96,17 +96,21 @@ cmake --build build-release -j --target ai_arena
 ./build-release/ai_arena                  # 無技能，限時、達分各 400 場
 ./build-release/ai_arena --skill random   # 雙方隨機選技能（A2a）
 ./build-release/ai_arena --b t26          # 和 T26 的版本直接對打
+# spec §11 的正式跑分：和前一版直接對打，各 1000 場，12 場同時跑
+./build-release/ai_arena --b t27 --games 1000 --jobs 12
+./build-release/ai_arena --b t27 --games 1000 --jobs 12 --skill random
 ```
 
-輸出的 `decide CPU 時間` 是每次決策的計算時間，不計程式被系統切走的時間；A 方的 99.99 百分位數要 ≤ 10 ms（spec §11）。系統忙碌時 CPU 時間也會變長，要看這個數字時請單獨跑，不要同時跑好幾組。`decide 實際時間` 只供參考。
+輸出的 `decide CPU 時間` 是每次決策的計算時間，不計程式被系統切走的時間；A 方的 99.99 百分位數要 ≤ 10 ms（spec §11）。系統忙碌時 CPU 時間也會變長，用 `--jobs` 同時跑時若超過 10 ms，要用 `--jobs 1` 單獨重跑來判定。`decide 實際時間` 只供參考。
 
 |參數|值|預設|
 |---|---|---|
 |`--games N`|每種模式的場數|400|
+|`--jobs J`|同時跑幾場，只影響速度與量到的時間，不影響勝負|1|
 |`--mode`|`time`、`score`、`both`|`both`|
 |`--seed S`|亂數種子，同樣的參數一定得到同樣的結果|1|
 |`--skill`|`none`（雙方都不用技能、不保留能量）、`random`、`dominate`、`destroy`|`none`|
-|`--a`、`--b`|`new`、`baseline`、`t25` 或 `t26`|A 為 `new`、B 為 `baseline`|
+|`--a`、`--b`|`new`、`baseline`、`t25`、`t26` 或 `t27`|A 為 `new`、B 為 `baseline`|
 |`--reserve R`|`new` 的保留能量（spec A15），用來比較不同的 R|`AIConfig` 的預設值|
 |`--reaction N`|`new` 的反應時間（毫秒，spec A2）|`AIConfig` 的預設值|
 |`--timing`|`new` 的決策時機（spec A2）：`fixed`（照反應時間）、`cooldown`（想下子但下子間隔未過時，提早到下子間隔結束）、`ready`（另外能量不足時提早到下一格能量回來）|`AIConfig` 的預設值（`ready`，T27）|

@@ -561,7 +561,8 @@ std::array<std::unique_ptr<AIPlayer>, 2> ais;
 - `AIConfig::useSkills`（預設 `true`）：`false` 時 AI 不使用技能，`A15` 的保留能量也不考慮技能消耗，只給對戰工具的「無技能」跑分使用，遊戲本體一律是 `true`。
 - `BaselineAI`：T24 開始時把 AIEngine（含 `useSkills`，當時的保留能量規則是已刪除的 A9a）原樣複製一份，放在 `tools/ai_arena/baseline_ai.*`，之後不修改，只有對戰工具會用到。它只依賴 `gomoku_core`，同樣遵守 core 的限制（不用 Qt、不讀系統時間）。
 - `T25AI`：T25 完成時（commit `0b18323`）的 AIEngine 與 OpponentModel 原樣複製到 `tools/ai_arena/t25/`，放在 `namespace t25`，之後不修改，只有對戰工具會用到。AI 設定用 `t25::frozenConfig(useSkills)` 固定為 T25 當時的預設值（反應時間、`w`、棋型分數、`reserveEnergy = 2`、`countOpponentDestroy = true`），比賽規則（回能間隔、技能耗能等）仍取自 MatchConfig。`--reserve`、`--vcf-margin` 只影響 `new`。依賴與限制同 `BaselineAI`。
-- `tools/ai_arena`：命令列程式，連結 `gomoku_app`。每場用 GameController 加上 `attachAI` 跑，和人機模式走同一條路（tick 50 ms、兩方輪流先決策）；A 方每場輪流執黑、執白，開局先決策的一方每兩場換一次（黑、黑、白、白），所以每 4 場涵蓋所有組合，第 g 場的 seed 由 `--seed` 與 g 決定，同樣的參數一定得到同樣的結果。每次呼叫 `decide` 都量兩種時間：CPU 時間用 POSIX 的 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，不計程式被系統切走的時間，報 99.99 百分位數（nearest-rank，spec §11 的門檻）與最長；實際經過時間用 `std::chrono::steady_clock`，報平均與最長。沒有 `CLOCK_THREAD_CPUTIME_ID` 的平台（Windows）以實際時間代替，並在輸出標明。兩者都只在工具裡使用，不進 core。
+- `T26AI`、`T27AI`：做法和 `T25AI` 相同，分別是 T26（commit `f4f5094`）、T27（commit `517f8f2`）完成時的 AIEngine、OpponentModel、threat_search，放在 `tools/ai_arena/t26/`、`t27/`。`T27AI` 的設定另外固定 `decisionTiming = Ready`。每項 AI 任務開始前，先凍結當時的 AI 作為這項任務的對手（spec §11）。
+- `tools/ai_arena`：命令列程式，連結 `gomoku_app`。每場用 GameController 加上 `attachAI` 跑，和人機模式走同一條路（tick 50 ms、兩方輪流先決策）；A 方每場輪流執黑、執白，開局先決策的一方每兩場換一次（黑、黑、白、白），所以每 4 場涵蓋所有組合，第 g 場的 seed 由 `--seed` 與 g 決定，同樣的參數一定得到同樣的結果。`--jobs J` 用 J 個執行緒同時跑不同的場次：所有 seed 開跑前先取好，每場各自有 GameController、AI 與統計，全部跑完後依場次順序合併，所以勝負與分數和 J 無關，只有量到的時間會受影響。每次呼叫 `decide` 都量兩種時間：CPU 時間用 POSIX 的 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，不計程式被系統切走的時間，報 99.99 百分位數（nearest-rank，spec §11 的門檻）與最長；實際經過時間用 `std::chrono::steady_clock`，報平均與最長。沒有 `CLOCK_THREAD_CPUTIME_ID` 的平台（Windows）以實際時間代替，並在輸出標明。兩者都只在工具裡使用，不進 core。
 
 AI 決策流程（對應 spec A4–A20，順序 A4 → A5 → A8a → A6（含 A16）→ A19 → A20 → A7 → A17 → A18 → A8b → A9（含 A15、A19a））：
 
@@ -797,7 +798,7 @@ gomoku-rt/
 |net|protocol 編解碼用單元測試；連線行為用 localhost 的整合測試|
 |ui|手動測試，清單在 `tasks.md`|
 |架構|`tests/arch` 掃描 `src/` 的 include，對照白名單（§2.2 AR1–AR6）|
-|AI|棋型與評分用單元測試（用小盤面字串建立棋盤，`#` 表示已摧毀的格子）；外加 AI 對 AI 的煙霧測試（限時、達分各 50 場）。AI 強化（Phase 7）另外用 `ai_arena` 對基準 AI 跑分（spec §11），不放進 ctest；ctest 只跑 4 場確認工具能正常結束|
+|AI|棋型與評分用單元測試（用小盤面字串建立棋盤，`#` 表示已摧毀的格子）；外加 AI 對 AI 的煙霧測試（限時、達分各 50 場）。AI 強化（Phase 7）另外用 `ai_arena` 和凍結的前一版對打（spec §11），不放進 ctest；ctest 只跑 4 場確認工具能正常結束|
 
 測試名稱要包含規則編號，例如 `TEST(EnergyTest, E3_CatchUpAfterLongGap)`。
 

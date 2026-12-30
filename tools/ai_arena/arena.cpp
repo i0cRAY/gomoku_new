@@ -1,6 +1,8 @@
 #include "arena.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -8,6 +10,7 @@
 #include <ctime>
 #include <memory>
 #include <random>
+#include <thread>
 #include <utility>
 
 #include "app/game_clock.h"
@@ -18,6 +21,7 @@
 #include "core/config.h"
 #include "t25/t25_ai.h"
 #include "t26/t26_ai.h"
+#include "t27/t27_ai.h"
 
 namespace {
 
@@ -123,6 +127,11 @@ std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const 
         config.ai = t26::frozenConfig(useSkills);
         return std::make_unique<t26::T26AI>(player, config, seed);
     }
+    if (engine == ArenaEngine::T27) {
+        MatchConfig config = match;
+        config.ai = t27::frozenConfig(useSkills);
+        return std::make_unique<t27::T27AI>(player, config, seed);
+    }
     MatchConfig config = match;
     config.ai.useSkills = useSkills;
     if (options.reserve) {
@@ -158,7 +167,7 @@ bool finished(GameStatus s) {
 const char* modeName(MatchMode mode) { return mode == MatchMode::TimeLimit ? "限時" : "達分"; }
 constexpr std::pair<const char*, ArenaEngine> kEngineNames[] = {
     {"new", ArenaEngine::New}, {"baseline", ArenaEngine::Baseline}, {"t25", ArenaEngine::T25},
-    {"t26", ArenaEngine::T26}};
+    {"t26", ArenaEngine::T26}, {"t27", ArenaEngine::T27}};
 
 const char* engineName(ArenaEngine engine) {
     for (const auto& [name, e] : kEngineNames) {
@@ -249,6 +258,13 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
                 return std::nullopt;
             }
             options.games = *n;
+        } else if (flag == "--jobs") {
+            const auto n = parsePositive(value);
+            if (!n || *n == 0) {
+                error = "--jobs 必須是正整數";
+                return std::nullopt;
+            }
+            options.jobs = *n;
         } else if (flag == "--seed") {
             const auto n = parsePositive(value);
             if (!n) {
@@ -311,7 +327,7 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
             const auto found = std::find_if(std::begin(kEngineNames), std::end(kEngineNames),
                                             [&](auto& e) { return value == e.first; });
             if (found == std::end(kEngineNames)) {
-                error = flag + " 只能是 new、baseline、t25 或 t26";
+                error = flag + " 只能是 new、baseline、t25、t26 或 t27";
                 return std::nullopt;
             }
             (flag == "--a" ? options.a : options.b) = found->second;
@@ -325,7 +341,8 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
 
 std::string arenaUsage() {
     return "用法：ai_arena [--games N] [--mode time|score|both] [--seed S]\n"
-           "               [--skill none|random|dominate|destroy] [--a new|baseline|t25|t26] [--b new|baseline|t25|t26]\n"
+           "               [--skill none|random|dominate|destroy] [--a E] [--b E]（E：new、baseline、t25、t26、t27）\n"
+           "               [--jobs J]（同時跑幾場，不影響勝負）\n"
            "               [--reserve R]（new 的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
            "               [--reaction N]（new 的反應時間 ms，spec A2）[--timing fixed|cooldown|ready]（new 的決策時機）\n"
            "預設：400 場、兩種模式、seed 1、不用技能、A 為 new、B 為 baseline\n";
@@ -334,62 +351,119 @@ std::string arenaUsage() {
 PlayerId arenaColorOfA(int game) { return game % 2 == 0 ? PlayerId::Black : PlayerId::White; }
 PlayerId arenaFirstAI(int game) { return game / 2 % 2 == 0 ? PlayerId::Black : PlayerId::White; }
 
-ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
+namespace {
+
+// 第 g 場，seeds 依序是 A、B 的 seed；不使用任何共用狀態，可以在不同執行緒同時跑
+ArenaResult playGame(const ArenaOptions& options, MatchMode mode, int g, const std::array<std::uint32_t, 2>& seeds) {
     ArenaResult result;
-    std::mt19937 seeds(options.seed);  // 第 g 場的 seed 由 --seed 與 g 決定
     const std::optional<SkillId> forced = forcedSkillOf(options.skill);
+    MatchConfig match;
+    match.mode = mode;
+    const PlayerId a = arenaColorOfA(g);
+    const PlayerId b = opponent(a);
 
-    for (int g = 0; g < options.games; ++g) {
-        MatchConfig match;
-        match.mode = mode;
-        const PlayerId a = arenaColorOfA(g);
-        const PlayerId b = opponent(a);
-        const std::uint32_t seedA = seeds();
-        const std::uint32_t seedB = seeds();
+    RejectionCounter rejections{a, result};
+    GameController controller{match, &rejections};
+    auto aiA = std::make_unique<MeasuredAI>(makeEngine(options.a, a, match, options, seeds[0]), forced, result.a);
+    auto aiB = std::make_unique<MeasuredAI>(makeEngine(options.b, b, match, options, seeds[1]), forced, result.b);
+    MeasuredAI& watchA = *aiA;
+    MeasuredAI& watchB = *aiB;
+    controller.attachAI(a, std::move(aiA));  // 和人機模式同一條路：A2a 選技能、每次 tick 決策（design §4.8）
+    controller.attachAI(b, std::move(aiB));
+    controller.setFirstAI(arenaFirstAI(g));
 
-        RejectionCounter rejections{a, result};
-        GameController controller{match, &rejections};
-        auto aiA = std::make_unique<MeasuredAI>(makeEngine(options.a, a, match, options, seedA), forced, result.a);
-        auto aiB = std::make_unique<MeasuredAI>(makeEngine(options.b, b, match, options, seedB), forced, result.b);
-        MeasuredAI& watchA = *aiA;
-        MeasuredAI& watchB = *aiB;
-        controller.attachAI(a, std::move(aiA));  // 和人機模式同一條路：A2a 選技能、每次 tick 決策（design §4.8）
-        controller.attachAI(b, std::move(aiB));
-        controller.setFirstAI(arenaFirstAI(g));
+    for (TimeMs now = -match.countdown; now <= kMatchLimit && !finished(controller.viewFor(a).status);
+         now += kTick) {
+        controller.tick(now);
+    }
+    const PlayerView view = controller.viewFor(a);
+    watchA.finish(view);
+    watchB.finish(controller.viewFor(b));
 
-        for (TimeMs now = -match.countdown; now <= kMatchLimit && !finished(controller.viewFor(a).status);
-             now += kTick) {
-            controller.tick(now);
+    const GameStatus aWon = a == PlayerId::Black ? GameStatus::BlackWon : GameStatus::WhiteWon;
+    const GameStatus bWon = a == PlayerId::Black ? GameStatus::WhiteWon : GameStatus::BlackWon;
+    double points = 0.5;
+    if (view.status == aWon) {
+        ++result.wins;
+        points = 1.0;
+    } else if (view.status == bWon) {
+        ++result.losses;
+        points = 0.0;
+    } else {
+        ++result.draws;
+        if (!finished(view.status)) {
+            ++result.unfinished;
         }
-        const PlayerView view = controller.viewFor(a);
-        watchA.finish(view);
-        watchB.finish(controller.viewFor(b));
+    }
+    ++result.games;
+    if (a == PlayerId::Black) {
+        ++result.blackGames;
+        result.blackPoints += points;
+    } else {
+        ++result.whiteGames;
+        result.whitePoints += points;
+    }
+    result.a.score += view.scores[static_cast<std::size_t>(a)];
+    result.b.score += view.scores[static_cast<std::size_t>(b)];
+    return result;
+}
 
-        const GameStatus aWon = a == PlayerId::Black ? GameStatus::BlackWon : GameStatus::WhiteWon;
-        const GameStatus bWon = a == PlayerId::Black ? GameStatus::WhiteWon : GameStatus::BlackWon;
-        double points = 0.5;
-        if (view.status == aWon) {
-            ++result.wins;
-            points = 1.0;
-        } else if (view.status == bWon) {
-            ++result.losses;
-            points = 0.0;
-        } else {
-            ++result.draws;
-            if (!finished(view.status)) {
-                ++result.unfinished;
-            }
+void addSide(SideStats& total, const SideStats& game) {
+    total.score += game.score;
+    total.skillUses += game.skillUses;
+    for (const auto& [reason, count] : game.rejections) {
+        total.rejections[reason] += count;
+    }
+    total.decisions += game.decisions;
+    total.totalDecideMs += game.totalDecideMs;
+    total.maxDecideMs = std::max(total.maxDecideMs, game.maxDecideMs);
+    total.cpuMs.insert(total.cpuMs.end(), game.cpuMs.begin(), game.cpuMs.end());
+}
+
+void addGame(ArenaResult& total, const ArenaResult& game) {
+    total.games += game.games;
+    total.wins += game.wins;
+    total.losses += game.losses;
+    total.draws += game.draws;
+    total.unfinished += game.unfinished;
+    total.blackGames += game.blackGames;
+    total.blackPoints += game.blackPoints;
+    total.whiteGames += game.whiteGames;
+    total.whitePoints += game.whitePoints;
+    addSide(total.a, game.a);
+    addSide(total.b, game.b);
+}
+
+}  // namespace
+
+ArenaResult runArena(const ArenaOptions& options, MatchMode mode) {
+    const auto count = static_cast<std::size_t>(std::max(options.games, 0));
+    std::mt19937 rng(options.seed);  // 第 g 場的 seed 由 --seed 與 g 決定，開跑前先全部取好
+    std::vector<std::array<std::uint32_t, 2>> seeds(count);
+    for (auto& [seedA, seedB] : seeds) {
+        seedA = rng();
+        seedB = rng();
+    }
+
+    std::vector<ArenaResult> games(count);
+    std::atomic<std::size_t> next{0};
+    auto work = [&] {
+        for (std::size_t g = next++; g < count; g = next++) {
+            games[g] = playGame(options, mode, static_cast<int>(g), seeds[g]);
         }
-        ++result.games;
-        if (a == PlayerId::Black) {
-            ++result.blackGames;
-            result.blackPoints += points;
-        } else {
-            ++result.whiteGames;
-            result.whitePoints += points;
-        }
-        result.a.score += view.scores[static_cast<std::size_t>(a)];
-        result.b.score += view.scores[static_cast<std::size_t>(b)];
+    };
+    std::vector<std::thread> helpers;
+    for (std::size_t i = 1; i < std::min(static_cast<std::size_t>(std::max(options.jobs, 1)), count); ++i) {
+        helpers.emplace_back(work);
+    }
+    work();
+    for (std::thread& helper : helpers) {
+        helper.join();
+    }
+
+    ArenaResult result;
+    for (const ArenaResult& game : games) {
+        addGame(result, game);  // 依場次順序合併，結果和 jobs 無關
     }
     return result;
 }
@@ -425,6 +499,7 @@ std::string formatResult(const ArenaOptions& options, MatchMode mode, const Aren
                   ((options.reserve ? " | R " + std::to_string(*options.reserve) : std::string()) +
                    (options.vcfMargin ? " | vcf-margin " + std::to_string(*options.vcfMargin) : std::string()) +
                    (options.reaction ? " | reaction " + std::to_string(*options.reaction) : std::string()) +
+                   (options.jobs > 1 ? " | jobs " + std::to_string(options.jobs) : std::string()) +
                    (options.timing ? std::string(" | timing ") + timingName(*options.timing) : std::string()))
                       .c_str());
     text += buffer;

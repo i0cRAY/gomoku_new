@@ -106,10 +106,14 @@ add_library(ai_arena_lib STATIC
     tools/ai_arena/t26/t26_ai.cpp
     tools/ai_arena/t26/opponent_model.cpp
     tools/ai_arena/t26/threat_search.cpp
+    tools/ai_arena/t27/t27_ai.cpp
+    tools/ai_arena/t27/opponent_model.cpp
+    tools/ai_arena/t27/threat_search.cpp
     tools/ai_arena/arena.cpp
 )
 target_include_directories(ai_arena_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/ai_arena)
-target_link_libraries(ai_arena_lib PUBLIC gomoku_app)
+find_package(Threads REQUIRED)  # --jobs 平行執行
+target_link_libraries(ai_arena_lib PUBLIC gomoku_app PRIVATE Threads::Threads)
 
 add_executable(ai_arena
     tools/ai_arena/main.cpp

@@ -114,10 +114,26 @@ TEST(ArenaArgsTest, Spec11_ParsesFrozenT26) {
     EXPECT_EQ(options->b, ArenaEngine::T26);
 }
 
+TEST(ArenaArgsTest, Spec11_ParsesFrozenT27) {
+    std::string error;
+    const auto options = parseArenaArgs({"--a", "t27", "--b", "t27"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->a, ArenaEngine::T27);
+    EXPECT_EQ(options->b, ArenaEngine::T27);
+}
+
+TEST(ArenaArgsTest, Spec11_ParsesJobs) {
+    std::string error;
+    EXPECT_EQ(parseArenaArgs({}, error)->jobs, 1);
+    const auto options = parseArenaArgs({"--jobs", "12"}, error);
+    ASSERT_TRUE(options.has_value()) << error;
+    EXPECT_EQ(options->jobs, 12);
+}
+
 TEST(ArenaArgsTest, Spec11_RejectsInvalidArguments) {
     for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
              {"--games", "0"}, {"--games", "abc"}, {"--games"}, {"--mode", "fast"}, {"--skill", "bomb"},
-             {"--a", "old"}, {"--b", "t27"}, {"--seed", "-1"}, {"--reserve", "x"}, {"--vcf-margin", "-2"}, {"--reaction", "0"}, {"--timing", "fast"}, {"--unknown"}}) {
+             {"--a", "old"}, {"--b", "t99"}, {"--jobs", "0"}, {"--jobs", "x"}, {"--seed", "-1"}, {"--reserve", "x"}, {"--vcf-margin", "-2"}, {"--reaction", "0"}, {"--timing", "fast"}, {"--unknown"}}) {
         std::string error;
         EXPECT_FALSE(parseArenaArgs(args, error).has_value()) << args[0];
         EXPECT_FALSE(error.empty());
@@ -181,6 +197,31 @@ TEST(ArenaRunTest, Spec11_SameOptionsGiveSameResult) {
         EXPECT_EQ((first.*side).skillUses, (second.*side).skillUses);
         EXPECT_EQ((first.*side).rejections, (second.*side).rejections);
         EXPECT_EQ((first.*side).decisions, (second.*side).decisions);
+    }
+}
+
+// 每場的 seed 事先決定，平行執行不能影響任何結果；執行緒比場數多時也一樣
+TEST(ArenaRunTest, Spec11_JobsDoNotChangeResult) {
+    ArenaOptions options = twoGames(ArenaSkill::Random);
+    options.games = 5;
+    const ArenaResult serial = runArena(options, MatchMode::ScoreTarget);
+    options.jobs = 8;
+    const ArenaResult parallel = runArena(options, MatchMode::ScoreTarget);
+    EXPECT_EQ(parallel.games, 5);
+    EXPECT_EQ(serial.wins, parallel.wins);
+    EXPECT_EQ(serial.losses, parallel.losses);
+    EXPECT_EQ(serial.draws, parallel.draws);
+    EXPECT_EQ(serial.unfinished, parallel.unfinished);
+    EXPECT_EQ(serial.blackGames, parallel.blackGames);
+    EXPECT_EQ(serial.whiteGames, parallel.whiteGames);
+    EXPECT_DOUBLE_EQ(serial.blackPoints, parallel.blackPoints);
+    EXPECT_DOUBLE_EQ(serial.whitePoints, parallel.whitePoints);
+    for (auto side : {&ArenaResult::a, &ArenaResult::b}) {
+        EXPECT_EQ((serial.*side).score, (parallel.*side).score);
+        EXPECT_EQ((serial.*side).skillUses, (parallel.*side).skillUses);
+        EXPECT_EQ((serial.*side).rejections, (parallel.*side).rejections);
+        EXPECT_EQ((serial.*side).decisions, (parallel.*side).decisions);
+        EXPECT_EQ((parallel.*side).cpuMs.size(), static_cast<std::size_t>((parallel.*side).decisions));
     }
 }
 
@@ -317,6 +358,22 @@ TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT26) {
     tuned.vcfMargin = 10;
     tuned.reaction = 250;
     tuned.timing = DecisionTiming::Ready;
+    const ArenaResult x = runArena(plain, MatchMode::ScoreTarget);
+    const ArenaResult y = runArena(tuned, MatchMode::ScoreTarget);
+    EXPECT_EQ(x.a.score, y.a.score);
+    EXPECT_EQ(x.b.score, y.b.score);
+    EXPECT_EQ(x.a.decisions, y.a.decisions);
+    EXPECT_EQ(x.wins, y.wins);
+}
+
+TEST(ArenaRunTest, Spec11_NewEngineOptionsDoNotAffectFrozenT27) {
+    ArenaOptions plain = twoGames(ArenaSkill::None);
+    plain.a = ArenaEngine::T27;
+    ArenaOptions tuned = plain;
+    tuned.reserve = 9;
+    tuned.vcfMargin = 10;
+    tuned.reaction = 250;
+    tuned.timing = DecisionTiming::Fixed;  // 凍結的設定是 ready
     const ArenaResult x = runArena(plain, MatchMode::ScoreTarget);
     const ArenaResult y = runArena(tuned, MatchMode::ScoreTarget);
     EXPECT_EQ(x.a.score, y.a.score);
