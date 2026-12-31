@@ -389,7 +389,7 @@ bool AIEngine::skillReadyWithSpare(const PlayerView& view, SkillId skill) const 
     return skillReady(view, skill) && view.self.energy >= skills.costOf(skill) + kPlaceEnergy;
 }
 
-// A15：下子後能量 ≥ 保留能量 R，R 比推算的對手能量（A14）多 reserveLead，限制在下限與上限之間；
+// A15：下子後能量 ≥ 保留能量 R，R = 推算的對手能量（A14）+ reserveLead，限制在下限與上限之間；
 // 技能還能用時 R 至少是技能消耗（摧毀已用過或不用技能時不考慮）
 bool AIEngine::keepsReserve(const PlayerView& view) const {
     const bool skillUsable = useSkills && !(view.self.skill == SkillId::Destroy && view.self.destroyUsed);

@@ -26,6 +26,7 @@
 #include "t30/t30_ai.h"
 #include "t31/t31_ai.h"
 #include "t32/t32_ai.h"
+#include "t33/t33_ai.h"
 
 namespace {
 
@@ -199,6 +200,11 @@ std::unique_ptr<AIPlayer> makeEngine(ArenaEngine engine, PlayerId player, const 
         config.ai = t32::frozenConfig(useSkills);
         return std::make_unique<t32::T32AI>(player, config, seed);
     }
+    if (engine == ArenaEngine::T33) {
+        MatchConfig config = match;
+        config.ai = t33::frozenConfig(useSkills);
+        return std::make_unique<t33::T33AI>(player, config, seed);
+    }
     MatchConfig config = match;
     config.ai.useSkills = useSkills;
     if (options.reserve) {
@@ -237,7 +243,7 @@ constexpr std::pair<const char*, ArenaEngine> kEngineNames[] = {
     {"new", ArenaEngine::New}, {"baseline", ArenaEngine::Baseline}, {"t25", ArenaEngine::T25},
     {"t26", ArenaEngine::T26}, {"t27", ArenaEngine::T27},
     {"t30", ArenaEngine::T30}, {"t31", ArenaEngine::T31},
-    {"t32", ArenaEngine::T32}};
+    {"t32", ArenaEngine::T32}, {"t33", ArenaEngine::T33}};
 
 const char* engineName(ArenaEngine engine) {
     for (const auto& [name, e] : kEngineNames) {
@@ -404,7 +410,7 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
             const auto found = std::find_if(std::begin(kEngineNames), std::end(kEngineNames),
                                             [&](auto& e) { return value == e.first; });
             if (found == std::end(kEngineNames)) {
-                error = flag + " 只能是 new、baseline、t25、t26、t27、t30、t31 或 t32";
+                error = flag + " 只能是 new、baseline、t25、t26、t27、t30、t31、t32 或 t33";
                 return std::nullopt;
             }
             (flag == "--a" ? options.a : options.b) = found->second;
@@ -418,7 +424,7 @@ std::optional<ArenaOptions> parseArenaArgs(const std::vector<std::string>& args,
 
 std::string arenaUsage() {
     return "用法：ai_arena [--games N] [--mode time|score|both] [--seed S]\n"
-           "               [--skill none|random|dominate|destroy] [--a E] [--b E]（E：new、baseline、t25、t26、t27、t30、t31、t32）\n"
+           "               [--skill none|random|dominate|destroy] [--a E] [--b E]（E：new、baseline、t25、t26、t27、t30、t31、t32、t33）\n"
            "               [--jobs J]（同時跑幾場，不影響勝負）[--opening N]（雙方前 N 子隨機，spec §11）\n"
            "               [--reserve R]（new 改用固定的保留能量，spec A15）[--vcf-margin M]（new 的 A20 門檻）\n"
            "               [--reaction N]（new 的反應時間 ms，spec A2）[--timing fixed|cooldown|ready]（new 的決策時機）\n"

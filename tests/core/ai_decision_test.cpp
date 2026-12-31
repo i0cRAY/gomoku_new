@@ -596,7 +596,7 @@ AIEngine engineWithReserve(int reserve, bool useSkills = true) {
 }  // namespace
 
 TEST(AIDecisionTest, A15_DefaultReserveConfig) {
-    EXPECT_EQ(AIConfig{}.reserveLead, 1);
+    EXPECT_EQ(AIConfig{}.reserveLead, 0);
     EXPECT_EQ(AIConfig{}.reserveEnergy, 1);  // 下限
     EXPECT_EQ(AIConfig{}.reserveMax, 6);
 }
@@ -622,15 +622,21 @@ int lowestEnergyToPlace(const AIConfig& ai, int opponentEnergy) {
 
 }  // namespace
 
-TEST(AIDecisionTest, A15_ReserveIsOneMoreThanOpponentEnergy) {
-    for (int opponent = 0; opponent <= 5; ++opponent) {
-        // 下完剩 opponent + 1
-        EXPECT_EQ(lowestEnergyToPlace(AIConfig{}, opponent), opponent + 2) << opponent;
+TEST(AIDecisionTest, A15_ReserveEqualsOpponentEnergy) {
+    for (int opponent = 1; opponent <= 6; ++opponent) {
+        // 下完剩 opponent
+        EXPECT_EQ(lowestEnergyToPlace(AIConfig{}, opponent), opponent + 1) << opponent;
     }
 }
 
+TEST(AIDecisionTest, A15_ReserveIsAtLeastOne) {
+    AIConfig noSkill;
+    noSkill.useSkills = false;  // 排除「至少保留技能消耗」的影響
+    EXPECT_EQ(lowestEnergyToPlace(noSkill, 0), 2);  // 下完剩 1
+}
+
 TEST(AIDecisionTest, A15_ReserveIsCappedSoAIDoesNotWaitForever) {
-    for (int opponent : {6, 8, 10}) {
+    for (int opponent : {7, 8, 10}) {
         EXPECT_EQ(lowestEnergyToPlace(AIConfig{}, opponent), 7) << opponent;  // 下完剩 6
     }
 }
@@ -647,12 +653,12 @@ TEST(AIDecisionTest, A15_LeadAndLimitsComeFromConfig) {
 }
 
 TEST(AIDecisionTest, A14_A15_ReserveDropsWhenOpponentSpendsEnergy) {
-    AIEngine ai = engine();  // 雙方開局 3 格：R = 4，要有 5 格才下
+    AIEngine ai = engine();  // 雙方開局 3 格：R = 3，要有 4 格才下
     ViewSpec spec = rowSpec(".....X...");
     spec.now = 0;
-    spec.energy = 4;
+    spec.energy = 3;
     EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
-    spec.rows = {"", "", "", "", "", "", "", ".....X...", "", "", ".......O"};  // 對手下一子，剩 2：R = 3
+    spec.rows = {"", "", "", "", "", "", "", ".....X...", "", "", ".......O"};  // 對手下一子，剩 2：R = 2
     spec.now = kReaction;
     EXPECT_TRUE(placedAt(ai.decide(viewOf(spec))).has_value());
 }
@@ -1275,7 +1281,7 @@ TEST(AIDecisionTest, A2_NotWantingToPlaceKeepsReactionTime) {
         AIEngine ai = timedEngine(timing);
         ViewSpec spec = rowSpec(".....X...");
         spec.now = 0;
-        spec.energy = 2;  // A15：下完剩 1 < R = 4（對手開局 3 格），不下
+        spec.energy = 2;  // A15：下完剩 1 < R = 3（對手開局 3 格），不下
         EXPECT_EQ(ai.decide(viewOf(spec)), std::nullopt);
         spec.now = 100;
         spec.energy = 7;
