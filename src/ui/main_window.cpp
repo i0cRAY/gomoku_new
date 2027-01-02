@@ -12,12 +12,16 @@
 #include "ui/board_overlay.h"
 #include "ui/hud_model.h"
 #include "ui/menu_model.h"
+#include "ui/style.h"
 
 namespace {
 
 constexpr int kTitleScale = 3;
 constexpr int kBannerScale = 2;
 constexpr int kMenuButtonWidth = 260;
+constexpr int kPanelWidth = 280;
+constexpr int kPanelMargin = 20;
+constexpr int kPanelSpacing = 16;
 constexpr int kStatusMessageMs = 3000;
 
 QString toQString(const std::string& s) {
@@ -149,26 +153,33 @@ QWidget* MainWindow::buildMenuPage() {
 QWidget* MainWindow::buildGamePage() {
     auto* page = new QWidget;
     auto* layout = new QHBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
     board = new BoardView;
     layout->addWidget(board, 1);
 
-    auto* side = new QVBoxLayout;
-    banner = new QLabel;
-    scaleFont(banner, kBannerScale);
-    banner->setAlignment(Qt::AlignCenter);
+    auto* panel = new QWidget;
+    panel->setObjectName(QStringLiteral("gamePanel"));
+    panel->setAttribute(Qt::WA_StyledBackground);
+    panel->setStyleSheet(style::gamePanelSheet());
+    panel->setFixedWidth(kPanelWidth);
+    auto* side = new QVBoxLayout(panel);
+    side->setContentsMargins(kPanelMargin, kPanelMargin, kPanelMargin, kPanelMargin);
+    side->setSpacing(kPanelSpacing);
     scoreBoard = new ScoreBoard;
     blackHud = new HudView(config, QKeySequence(Qt::Key_Q));
     whiteHud = new HudView(config, QKeySequence(Qt::Key_P));
     rematchButton = new QPushButton(QStringLiteral("再來一局"));
     menuButton = new QPushButton(QStringLiteral("回主選單"));
-    side->addWidget(banner);
     side->addWidget(scoreBoard);
     side->addWidget(blackHud);
     side->addWidget(whiteHud);
     side->addStretch();
-    side->addWidget(rematchButton);
-    side->addWidget(menuButton);
-    layout->addLayout(side);
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(rematchButton);
+    buttons->addWidget(menuButton);
+    side->addLayout(buttons);
+    layout->addWidget(panel);
 
     connect(board, &BoardView::cellClicked, this, &MainWindow::onBoardClicked);
     connect(blackHud, &HudView::skillTriggered, this, [this] { onSkillKey(PlayerId::Black); });
@@ -253,6 +264,9 @@ void MainWindow::startJoin() {
 
 // HUD 依模式顯示（E5：只顯示自己的資訊；M1a、M3 例外）
 void MainWindow::setupHuds() {
+    const auto label = [this](PlayerId p) { return toQString(sideLabel(p, localPlayers, aiPlayer)); };
+    scoreBoard->setSideLabels({sideLabel(PlayerId::Black, localPlayers, aiPlayer),
+                               sideLabel(PlayerId::White, localPlayers, aiPlayer)});
     if (isLocalDev()) {
         blackHud->setTitle(QStringLiteral("黑方（左鍵、Q）"));
         blackHud->show();
@@ -262,18 +276,18 @@ void MainWindow::setupHuds() {
         whiteHud->show();  // M3：HUD 同時顯示雙方（E5 的例外）
     } else if (aiPlayer) {
         // 開啟 M1a 時另外顯示 AI 的唯讀 HUD（U10）
-        blackHud->setTitle(config.showAiInfo ? QStringLiteral("你（黑方）") : QString());
+        blackHud->setTitle(config.showAiInfo ? label(PlayerId::Black) : QString());
         blackHud->show();
-        whiteHud->setTitle(QStringLiteral("AI（白方）"));
+        whiteHud->setTitle(label(PlayerId::White));
         whiteHud->setReadOnly(true);
         whiteHud->setVisible(config.showAiInfo);
     } else if (primary == PlayerId::Black) {  // 區網主機
-        blackHud->setTitle(QStringLiteral("你（黑方）"));
+        blackHud->setTitle(QString());
         blackHud->show();
         whiteHud->hide();  // E5：看不到對手的資訊
     } else {  // 區網加入方
         blackHud->hide();  // E5：看不到對手的資訊
-        whiteHud->setTitle(QStringLiteral("你（白方）"));
+        whiteHud->setTitle(QString());
         whiteHud->setReadOnly(false);
         whiteHud->setSkillKey(QKeySequence(Qt::Key_Q));  // U4
         whiteHud->show();
@@ -384,7 +398,7 @@ void MainWindow::refresh() {
 
     pages->setCurrentWidget(gamePage);
     board->setView(view);
-    scoreBoard->setView(view);
+    scoreBoard->setView(view, notice.toStdString());  // G2、U6、U8、N6、N8
     for (PlayerId p : localPlayers) {
         const PlayerView own = session->viewFor(p);
         input(p).onViewChanged(own);
@@ -404,16 +418,6 @@ void MainWindow::refresh() {
     }
     board->setTargeting(targeting, previewArea);
 
-    if (view.status == GameStatus::Countdown) {
-        banner->setText(toQString(countdownText(view.countdownRemaining)));
-    } else if (!notice.isEmpty()) {
-        const QString result = view.status == GameStatus::Aborted
-                                   ? QString()
-                                   : toQString(finalResultText(view.status, view.scores, view.boardScores));
-        banner->setText(result.isEmpty() ? notice : result + QStringLiteral("\n") + notice);  // N6、N8
-    } else {
-        banner->setText(toQString(finalResultText(view.status, view.scores, view.boardScores)));  // U6；進行中為空字串
-    }
     // G4a：倒數、進行中與結束後都一直顯示（U12）
 }
 

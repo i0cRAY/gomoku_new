@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QString>
 
 // 介面樣式（design §4.10）：木頭色只用在棋盤，其餘是墨黑與米白，朱紅只標示重點。
 // 元件不自己寫色碼，都從這裡取。
@@ -8,6 +9,12 @@ namespace style {
 
 // 重點：最後一手、拒絕、消除、摧毀預覽
 inline const QColor kAccent(179, 38, 30);
+
+// 棋盤以外：米白底、墨黑字
+inline const QColor kPaper(247, 244, 236);
+inline const QColor kInk(33, 30, 27);
+inline const QColor kInkMuted(112, 105, 94);  // 次要文字、累積中的能量
+inline const QColor kRule(219, 212, 198);     // 分隔線、空的能量格
 
 // 棋盤
 inline const QColor kWood(207, 160, 98);
@@ -41,5 +48,9 @@ inline constexpr double kCoordinateFont = 0.28;
 // 像素
 inline constexpr double kGridWidth = 1.0;
 inline constexpr double kBorderWidth = 1.8;
+
+// 對局右側資訊欄的樣式表；套用的元件 objectName 要是 gamePanel，
+// 子元件用動態屬性 role（標籤、分隔線）與 state（技能按鈕）選擇樣式
+QString gamePanelSheet();
 
 }  // namespace style

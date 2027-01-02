@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,10 +25,19 @@ std::string skillDetailText(const PlayerView&);
 bool isSkillButtonEnabled(const PlayerView&);
 // U3：選目標模式的提示文字（炸彈、摧毀的範圍取自設定）
 std::string targetingPrompt(SkillId, const SkillConfig&);
-// U8：雙方分數，例如「黑 5 : 11 白」
-std::string scoreText(const PlayerView&);
-// U8：限時模式顯示剩餘時間（m:ss，無條件進位到秒），延長賽中加上「延長賽」（W10）；達分模式顯示目標分數
-std::string matchInfoText(const PlayerView&);
+
+// 資訊欄最上方的標題：caption 是小字說明，value 是大字，detail 沒有時為空字串
+struct PanelHeadline {
+    std::string caption;
+    std::string value;
+    std::string detail;
+};
+// U8：進行中顯示剩餘時間（m:ss，無條件進位到秒；延長賽標示「延長賽」，W10）或目標分數
+// G2：倒數中顯示 3、2、1；U6：結束後顯示勝負，用盤面分決勝時（W11）附上雙方盤面分
+// N6、N8：notice 是「對手已離開」或「連線中斷」，沒有時傳空字串
+PanelHeadline panelHeadline(const PlayerView&, const std::string& notice);
+// U2、U8：「黑方（你）」、「白方（AI）」、「白方（對手）」；雙方都在本機時（M3）只有「黑方」、「白方」
+std::string sideLabel(PlayerId side, const std::vector<PlayerId>& localPlayers, std::optional<PlayerId> aiPlayer);
 
 std::string rejectReasonText(RejectReason);  // U5
 std::string skillName(SkillId);

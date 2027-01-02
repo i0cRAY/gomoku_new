@@ -37,7 +37,7 @@ public:
     explicit HudView(MatchConfig, QKeySequence skillKey = QKeySequence(Qt::Key_Q), QWidget* parent = nullptr);
 
     void setConfig(const MatchConfig&);
-    void setTitle(const QString&);  // M3 同時顯示雙方時標示是哪一方
+    void setTitle(const QString&);  // M1a、M3 同時顯示兩個 HUD 時標示是哪一方；只有自己時傳空字串
     void setView(const PlayerView&);
     void setTargeting(bool);           // U3：顯示「選擇目標」提示
     void showRejection(RejectReason);  // U5
@@ -49,6 +49,7 @@ signals:
 
 private:
     void refreshSkillText();
+    void setSkillButtonState(const char* state);  // 樣式表用的 state 屬性（ui/style.cpp）
 
     MatchConfig config;
     QKeySequence skillKey;
@@ -58,8 +59,7 @@ private:
     EnergyBar* energyBar;
     QLabel* placeLabel;
     QPushButton* skillButton;
-    QLabel* skillLabel;
-    QLabel* detailLabel;
+    QLabel* skillLabel;  // 固定兩行高：技能狀態與次數，或選目標的提示
     QLabel* messageLabel;
     QShortcut* skillShortcut;
     QTimer messageTimer;

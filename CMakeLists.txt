@@ -81,6 +81,7 @@ add_library(gomoku_ui STATIC
     src/ui/hud_view.cpp
     src/ui/score_board.h
     src/ui/score_board.cpp
+    src/ui/style.cpp
     src/ui/skill_select_view.h
     src/ui/skill_select_view.cpp
     src/ui/main_window.h

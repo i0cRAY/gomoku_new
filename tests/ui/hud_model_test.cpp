@@ -1,7 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "ui/hud_model.h"
 
@@ -157,40 +160,99 @@ TEST(HudModelTest, U2_SX3_SkillButtonDisabledAfterDestroyUsed) {
     EXPECT_TRUE(isSkillButtonEnabled(v));
 }
 
-// ---- U8：計分板 ----
-
-TEST(HudModelTest, U8_ScoreText) {
-    PlayerView v;
-    v.scores = {5, 11};
-    EXPECT_EQ(scoreText(v), "黑 5 : 11 白");
-}
+// ---- U6、U8、G2：資訊欄最上方的標題 ----
 
 TEST(HudModelTest, U8_TimeLimitShowsRemainingClock) {
     PlayerView v;
+    v.status = GameStatus::Running;
     v.mode = MatchMode::TimeLimit;
     v.timeRemaining = 179001;
-    EXPECT_EQ(matchInfoText(v), "剩餘 3:00");
+    EXPECT_EQ(panelHeadline(v, "").caption, "剩餘時間");
+    EXPECT_EQ(panelHeadline(v, "").value, "3:00");
+    EXPECT_EQ(panelHeadline(v, "").detail, "");
     v.timeRemaining = 61000;
-    EXPECT_EQ(matchInfoText(v), "剩餘 1:01");
+    EXPECT_EQ(panelHeadline(v, "").value, "1:01");
     v.timeRemaining = 9000;
-    EXPECT_EQ(matchInfoText(v), "剩餘 0:09");
+    EXPECT_EQ(panelHeadline(v, "").value, "0:09");
     v.timeRemaining = 0;
-    EXPECT_EQ(matchInfoText(v), "剩餘 0:00");
+    EXPECT_EQ(panelHeadline(v, "").value, "0:00");
 }
 
 TEST(HudModelTest, U8_W10_OvertimeShowsLabelAndRemaining) {
     PlayerView v;
+    v.status = GameStatus::Running;
     v.mode = MatchMode::TimeLimit;
     v.overtime = true;
     v.timeRemaining = 60000;
-    EXPECT_EQ(matchInfoText(v), "延長賽 剩餘 1:00");
+    EXPECT_EQ(panelHeadline(v, "").caption, "延長賽");
+    EXPECT_EQ(panelHeadline(v, "").value, "1:00");
     v.timeRemaining = 44500;
-    EXPECT_EQ(matchInfoText(v), "延長賽 剩餘 0:45");
+    EXPECT_EQ(panelHeadline(v, "").value, "0:45");
 }
 
 TEST(HudModelTest, U8_ScoreTargetShowsTarget) {
     PlayerView v;
+    v.status = GameStatus::Running;
     v.mode = MatchMode::ScoreTarget;
     v.targetScore = 25;
-    EXPECT_EQ(matchInfoText(v), "先得 25 分獲勝");
+    EXPECT_EQ(panelHeadline(v, "").caption, "目標分數");
+    EXPECT_EQ(panelHeadline(v, "").value, "25 分");
+}
+
+TEST(HudModelTest, G2_CountdownReplacesClock) {
+    PlayerView v;
+    v.status = GameStatus::Countdown;
+    v.countdownRemaining = 2001;
+    EXPECT_EQ(panelHeadline(v, "").caption, "準備開始");
+    EXPECT_EQ(panelHeadline(v, "").value, "3");
+}
+
+TEST(HudModelTest, U6_HeadlineShowsResult) {
+    PlayerView v;
+    v.status = GameStatus::BlackWon;
+    EXPECT_EQ(panelHeadline(v, "").caption, "對局結束");
+    EXPECT_EQ(panelHeadline(v, "").value, "黑方獲勝");
+    EXPECT_EQ(panelHeadline(v, "").detail, "");  // 沒有用盤面分決勝時不顯示
+    v.status = GameStatus::Draw;
+    EXPECT_EQ(panelHeadline(v, "").value, "和局");
+}
+
+TEST(HudModelTest, U6_W11_HeadlineShowsBoardScores) {
+    PlayerView v;
+    v.status = GameStatus::WhiteWon;
+    v.boardScores = std::array<int, 2>{1, 3};
+    EXPECT_EQ(panelHeadline(v, "").value, "白方獲勝");
+    EXPECT_EQ(panelHeadline(v, "").detail, "盤面分　黑 1 : 3 白");
+    v.status = GameStatus::Draw;
+    v.boardScores = std::array<int, 2>{0, 0};
+    EXPECT_EQ(panelHeadline(v, "").detail, "盤面分　黑 0 : 0 白");
+    v.status = GameStatus::Running;
+    EXPECT_EQ(panelHeadline(v, "").detail, "");
+}
+
+TEST(HudModelTest, N6_N8_HeadlineShowsNotice) {
+    PlayerView v;
+    v.status = GameStatus::Aborted;  // 對局中離開或斷線：沒有勝負
+    EXPECT_EQ(panelHeadline(v, "對手已離開").caption, "對局中止");
+    EXPECT_EQ(panelHeadline(v, "對手已離開").value, "對手已離開");
+    v.status = GameStatus::BlackWon;  // 結束後才離開：結果仍要看得到
+    EXPECT_EQ(panelHeadline(v, "對手已離開").caption, "對手已離開");
+    EXPECT_EQ(panelHeadline(v, "對手已離開").value, "黑方獲勝");
+}
+
+// ---- U2、U8：標出自己執哪一色 ----
+
+TEST(HudModelTest, U2_SideLabelMarksOwnColour) {
+    const std::vector<PlayerId> black{PlayerId::Black};
+    EXPECT_EQ(sideLabel(PlayerId::Black, black, PlayerId::White), "黑方（你）");
+    EXPECT_EQ(sideLabel(PlayerId::White, black, PlayerId::White), "白方（AI）");
+    const std::vector<PlayerId> white{PlayerId::White};  // 區網加入方
+    EXPECT_EQ(sideLabel(PlayerId::White, white, std::nullopt), "白方（你）");
+    EXPECT_EQ(sideLabel(PlayerId::Black, white, std::nullopt), "黑方（對手）");
+}
+
+TEST(HudModelTest, M3_SideLabelWithoutOwnerInLocalDevMode) {
+    const std::vector<PlayerId> both{PlayerId::Black, PlayerId::White};
+    EXPECT_EQ(sideLabel(PlayerId::Black, both, std::nullopt), "黑方");
+    EXPECT_EQ(sideLabel(PlayerId::White, both, std::nullopt), "白方");
 }

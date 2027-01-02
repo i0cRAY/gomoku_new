@@ -80,7 +80,6 @@ private:
     BoardView* board;
     HudView* blackHud;
     HudView* whiteHud;
-    QLabel* banner;
     ScoreBoard* scoreBoard;
     QPushButton* rematchButton;
     QPushButton* menuButton;

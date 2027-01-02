@@ -4,13 +4,19 @@
 #include <iomanip>
 #include <sstream>
 
+#include "ui/menu_model.h"
+
 namespace {
 
 constexpr TimeMs kMsPerSecond = 1000;
 constexpr int kSecondsPerMinute = 60;
 
-int secondsRoundedUp(TimeMs ms) {
-    return ms <= 0 ? 0 : static_cast<int>((ms + kMsPerSecond - 1) / kMsPerSecond);
+// 61000 → "1:01"，無條件進位到秒
+std::string clockText(TimeMs ms) {
+    const int total = ms <= 0 ? 0 : static_cast<int>((ms + kMsPerSecond - 1) / kMsPerSecond);
+    std::ostringstream text;
+    text << total / kSecondsPerMinute << ':' << std::setw(2) << std::setfill('0') << total % kSecondsPerMinute;
+    return text.str();
 }
 
 }  // namespace
@@ -71,22 +77,37 @@ std::string targetingPrompt(SkillId skill, const SkillConfig& config) {
     return "選擇目標：點 " + side + "×" + side + " 範圍的左上角\n右鍵或 Esc 取消";
 }
 
-std::string scoreText(const PlayerView& view) {
-    return "黑 " + std::to_string(view.scores[0]) + " : " + std::to_string(view.scores[1]) + " 白";
+PanelHeadline panelHeadline(const PlayerView& view, const std::string& notice) {
+    if (view.status == GameStatus::Countdown && notice.empty()) {
+        return {"準備開始", countdownText(view.countdownRemaining), {}};
+    }
+    const std::string result = resultText(view.status);
+    if (view.status == GameStatus::Aborted || (result.empty() && !notice.empty())) {
+        return {"對局中止", notice.empty() ? result : notice, {}};
+    }
+    if (!result.empty()) {
+        std::string boardScores;
+        if (view.boardScores) {
+            const auto [black, white] = *view.boardScores;
+            boardScores = "盤面分　黑 " + std::to_string(black) + " : " + std::to_string(white) + " 白";
+        }
+        return {notice.empty() ? "對局結束" : notice, result, boardScores};
+    }
+    if (view.mode == MatchMode::ScoreTarget) {
+        return {"目標分數", std::to_string(view.targetScore) + " 分", {}};
+    }
+    return {view.overtime ? "延長賽" : "剩餘時間", clockText(view.timeRemaining), {}};
 }
 
-std::string matchInfoText(const PlayerView& view) {
-    if (view.mode == MatchMode::ScoreTarget) {
-        return "先得 " + std::to_string(view.targetScore) + " 分獲勝";
+std::string sideLabel(PlayerId side, const std::vector<PlayerId>& localPlayers, std::optional<PlayerId> aiPlayer) {
+    const std::string name = side == PlayerId::Black ? "黑方" : "白方";
+    if (localPlayers.size() > 1) {
+        return name;
     }
-    const int total = secondsRoundedUp(view.timeRemaining);
-    std::ostringstream text;
-    if (view.overtime) {
-        text << "延長賽 ";  // W10
+    if (std::find(localPlayers.begin(), localPlayers.end(), side) != localPlayers.end()) {
+        return name + "（你）";
     }
-    text << "剩餘 " << total / kSecondsPerMinute << ':' << std::setw(2) << std::setfill('0')
-         << total % kSecondsPerMinute;
-    return text.str();
+    return name + (aiPlayer == side ? "（AI）" : "（對手）");
 }
 
 std::string rejectReasonText(RejectReason reason) {
