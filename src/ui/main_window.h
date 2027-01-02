@@ -84,7 +84,8 @@ private:
     QPushButton* rematchButton;
     QPushButton* menuButton;
     QWidget* waitPage;
-    QLabel* waitLabel;
+    QLabel* waitTitle;
+    QLabel* waitDetail;
 
     std::unique_ptr<GameSession> session;
     std::vector<PlayerId> localPlayers;

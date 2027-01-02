@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPalette>
 #include <QString>
 
 // 介面樣式（design §4.10）：木頭色只用在棋盤，其餘是墨黑與米白，朱紅只標示重點。
@@ -49,8 +50,10 @@ inline constexpr double kCoordinateFont = 0.28;
 inline constexpr double kGridWidth = 1.0;
 inline constexpr double kBorderWidth = 1.8;
 
-// 對局右側資訊欄的樣式表；套用的元件 objectName 要是 gamePanel，
-// 子元件用動態屬性 role（標籤、分隔線）與 state（技能按鈕）選擇樣式
-QString gamePanelSheet();
+// 整個程式的樣式表，套在主視窗上，對話框等子視窗會一起套用。
+// 用動態屬性選擇樣式：role（標籤、分隔線）與 state（按鈕）
+QString appSheet();
+// 下拉選單、數字框與核取方塊由系統畫，只換顏色
+QPalette inputPalette();
 
 }  // namespace style

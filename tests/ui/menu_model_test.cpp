@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+
 #include <string>
 
 #include "ui/menu_model.h"
@@ -127,4 +129,42 @@ TEST(MenuModelTest, U7_DestroyDescriptionMentionsOncePerGame) {
     EXPECT_NE(text.find("5×5"), std::string::npos);
     EXPECT_NE(text.find("每局一次"), std::string::npos);
     EXPECT_NE(text.find("消耗 1 格能量"), std::string::npos);
+}
+
+// ---- U7：效果示意圖，範圍大小取自設定 ----
+
+TEST(MenuModelTest, U7_SZ2_DominateDiagramShowsZoneAroundStone) {
+    const SkillDiagram d = skillDiagram(SkillId::Dominate, SkillConfig{});
+    const Pos center{d.size / 2, d.size / 2};
+    EXPECT_EQ(d.board.at(center), Cell::Black);
+    EXPECT_EQ(d.zone.size(), 8u);  // 3×3 不含中心
+    for (Pos p : d.zone) {
+        EXPECT_LE(std::abs(p.x - center.x), 1);
+        EXPECT_LE(std::abs(p.y - center.y), 1);
+        EXPECT_NE(p, center);
+        EXPECT_EQ(d.board.at(p), Cell::Empty);
+    }
+}
+
+TEST(MenuModelTest, U7_SX2_DestroyDiagramShowsDestroyedArea) {
+    const SkillDiagram d = skillDiagram(SkillId::Destroy, SkillConfig{});
+    EXPECT_TRUE(d.zone.empty());
+    int destroyed = 0;
+    for (int y = 0; y < d.size; ++y) {
+        for (int x = 0; x < d.size; ++x) {
+            destroyed += d.board.at({x, y}) == Cell::Destroyed ? 1 : 0;
+        }
+    }
+    EXPECT_EQ(destroyed, 25);  // 5×5
+    EXPECT_NE(d.board.at({0, 0}), Cell::Destroyed);  // 周圍留一圈，看得出範圍的邊界
+}
+
+TEST(MenuModelTest, U7_DiagramFollowsConfig) {
+    SkillConfig config;
+    config.zoneRadius = 2;
+    config.destroyRadius = 3;
+    EXPECT_EQ(skillDiagram(SkillId::Dominate, config).zone.size(), 24u);
+    // 兩張圖的格數相同，範圍大小才能互相比較
+    EXPECT_EQ(skillDiagram(SkillId::Dominate, config).size, 9);
+    EXPECT_EQ(skillDiagram(SkillId::Destroy, config).size, 9);
 }

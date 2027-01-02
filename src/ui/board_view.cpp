@@ -157,17 +157,15 @@ void BoardView::paintEvent(QPaintEvent*) {
 
     const qreal ratio = devicePixelRatioF();
     if (wood.size() != size() * ratio) {
-        wood = QPixmap(size() * ratio);
-        wood.setDevicePixelRatio(ratio);
-        QPainter woodPainter(&wood);
-        paintWood(woodPainter, QRectF(rect()));
+        wood = renderWood(size(), ratio);
     }
     painter.drawPixmap(0, 0, wood);
 
     const BoardGeometry g(width(), height());
     const double cell = g.cellSize();
-    paintGrid(painter, cell);
-    paintCoordinates(painter, cell);
+    const QPointF origin = toQt(g.cellCenter({0, 0}));
+    paintGrid(painter, origin, cell);
+    paintCoordinates(painter, origin, cell);
 
     // B4、U9：已摧毀的格子
     for (int y = 0; y < Board::kSize; ++y) {
@@ -229,40 +227,6 @@ void BoardView::mouseMoveEvent(QMouseEvent* event) {
 void BoardView::leaveEvent(QEvent*) {
     hover.reset();
     update();
-}
-
-void BoardView::paintGrid(QPainter& painter, double cell) {
-    const BoardGeometry g(width(), height());
-    constexpr int kLast = Board::kSize - 1;
-    for (int i = 0; i <= kLast; ++i) {
-        const bool border = i == 0 || i == kLast;
-        painter.setPen(QPen(style::kGridLine, border ? style::kBorderWidth : style::kGridWidth));
-        painter.drawLine(toQt(g.cellCenter({i, 0})), toQt(g.cellCenter({i, kLast})));
-        painter.drawLine(toQt(g.cellCenter({0, i})), toQt(g.cellCenter({kLast, i})));
-    }
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(style::kGridLine);
-    for (Pos star : kStarPoints) {
-        painter.drawEllipse(toQt(g.cellCenter(star)), cell * style::kStarRadius, cell * style::kStarRadius);
-    }
-}
-
-// U1：下方 A–O、左側 15–1
-void BoardView::paintCoordinates(QPainter& painter, double cell) {
-    const BoardGeometry g(width(), height());
-    QFont font = painter.font();
-    font.setPixelSize(std::max(1, static_cast<int>(cell * style::kCoordinateFont)));
-    painter.setFont(font);
-    painter.setPen(style::kCoordinate);
-    const auto drawLabel = [&](QPointF center, const std::string& text) {
-        painter.drawText(QRectF(center.x() - cell / 2, center.y() - cell / 2, cell, cell), Qt::AlignCenter,
-                         QString::fromStdString(text));
-    };
-    for (int i = 0; i < Board::kSize; ++i) {
-        drawLabel(toQt(g.cellCenter({i, Board::kSize - 1})) + QPointF(0, cell * style::kCoordinateOffset),
-                  columnLabel(i));
-        drawLabel(toQt(g.cellCenter({0, i})) - QPointF(cell * style::kCoordinateOffset, 0), rowLabel(i));
-    }
 }
 
 void BoardView::paintLastPlaced(QPainter& painter, double cell) {

@@ -10,15 +10,19 @@
 
 #include "core/messages.h"
 #include "ui/board_overlay.h"
+#include "ui/board_picture.h"
 #include "ui/hud_model.h"
 #include "ui/menu_model.h"
 #include "ui/style.h"
 
 namespace {
 
-constexpr int kTitleScale = 3;
-constexpr int kBannerScale = 2;
-constexpr int kMenuButtonWidth = 260;
+constexpr int kMenuPanelWidth = 380;
+constexpr int kMenuPanelMargin = 48;
+constexpr int kMenuSpacing = 12;
+constexpr int kMenuSectionSpacing = 24;
+constexpr int kMenuInputWidth = 92;
+constexpr int kCancelButtonWidth = 160;
 constexpr int kPanelWidth = 280;
 constexpr int kPanelMargin = 20;
 constexpr int kPanelSpacing = 16;
@@ -28,17 +32,32 @@ QString toQString(const std::string& s) {
     return QString::fromStdString(s);
 }
 
-void scaleFont(QWidget* widget, int scale) {
-    QFont font = widget->font();
-    font.setPointSize(font.pointSize() * scale);
-    font.setBold(true);
-    widget->setFont(font);
+// 動態屬性，樣式見 ui/style.cpp
+template <typename Widget>
+Widget* styled(Widget* widget, const char* property, const char* value) {
+    widget->setProperty(property, value);
+    return widget;
+}
+
+// Qt 內建的按鈕文字會跟著系統語言變，對話框一律自己給中文
+void warn(QWidget* parent, const QString& title, const QString& text) {
+    QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::Ok, parent);
+    box.button(QMessageBox::Ok)->setText(QStringLiteral("確定"));
+    box.exec();
+}
+
+bool confirm(QWidget* parent, const QString& title, const QString& text) {
+    QMessageBox box(QMessageBox::Question, title, text, QMessageBox::Yes | QMessageBox::No, parent);
+    box.button(QMessageBox::Yes)->setText(QStringLiteral("確定"));
+    box.button(QMessageBox::No)->setText(QStringLiteral("取消"));
+    return box.exec() == QMessageBox::Yes;
 }
 
 }  // namespace
 
 MainWindow::MainWindow(SessionFactory& factory, QWidget* parent)
     : QMainWindow(parent), factory(factory), pages(new QStackedWidget), skillPage(new SkillSelectView(config.skill)) {
+    setStyleSheet(style::appSheet());
     menuPage = buildMenuPage();
     gamePage = buildGamePage();
     waitPage = buildWaitPage();
@@ -68,12 +87,12 @@ MainWindow::MainWindow(SessionFactory& factory, QWidget* parent)
     factory.setReadyHandler([this](SessionSetup setup) { startSession(std::move(setup)); });
     connect(&factory, &SessionFactory::versionMismatch, this, [this](int hostVersion) {
         pages->setCurrentWidget(menuPage);
-        QMessageBox::warning(this, QStringLiteral("加入"),
-                             QStringLiteral("協定版本不同（主機 %1，本機 %2），無法連線。").arg(hostVersion).arg(kProtocolVersion));  // N5
+        warn(this, QStringLiteral("加入"),
+             QStringLiteral("協定版本不同（主機 %1，本機 %2），無法連線。").arg(hostVersion).arg(kProtocolVersion));  // N5
     });
     connect(&factory, &SessionFactory::connectFailed, this, [this] {
         pages->setCurrentWidget(menuPage);
-        QMessageBox::warning(this, QStringLiteral("加入"), QStringLiteral("無法連線到 %1。").arg(lastJoinAddress));
+        warn(this, QStringLiteral("加入"), QStringLiteral("無法連線到 %1。").arg(lastJoinAddress));
     });
 }
 
@@ -83,45 +102,61 @@ MainWindow::~MainWindow() {
 
 QWidget* MainWindow::buildMenuPage() {
     auto* page = new QWidget;
-    auto* layout = new QVBoxLayout(page);
-    layout->setAlignment(Qt::AlignCenter);
+    auto* pageLayout = new QHBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    pageLayout->addWidget(new MenuBoardView, 1);
 
-    auto* title = new QLabel(QStringLiteral("即時五子棋"));
-    scaleFont(title, kTitleScale);
-    title->setAlignment(Qt::AlignCenter);
-    layout->addWidget(title);
-    layout->addSpacing(24);
+    auto* panel = new QWidget;
+    panel->setFixedWidth(kMenuPanelWidth);
+    pageLayout->addWidget(panel);
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(kMenuPanelMargin, kMenuPanelMargin, kMenuPanelMargin, kMenuSectionSpacing);
+    layout->setSpacing(kMenuSpacing);
+    layout->addStretch();
+    layout->addWidget(styled(new QLabel(QStringLiteral("即時五子棋")), "role", "title"));
+    layout->addSpacing(kMenuSectionSpacing);
+
+    const QPalette inputColors = style::inputPalette();
+    const auto setUpInput = [&](QWidget* input) {
+        input->setPalette(inputColors);
+        input->setFixedWidth(kMenuInputWidth);
+    };
 
     // G1：回能間隔
     auto* intervalRow = new QHBoxLayout;
-    intervalRow->addWidget(new QLabel(QStringLiteral("回能間隔")));
+    intervalRow->addWidget(new QLabel(QStringLiteral("回能間隔")), 1);
     intervalBox = new QComboBox;
     for (TimeMs interval : regenIntervalOptions()) {
         intervalBox->addItem(toQString(regenIntervalLabel(interval)), QVariant::fromValue<qlonglong>(interval));
     }
     intervalBox->setCurrentIndex(static_cast<int>(defaultRegenIntervalIndex()));
+    setUpInput(intervalBox);
     intervalRow->addWidget(intervalBox);
     layout->addLayout(intervalRow);
 
     // G1b：比賽模式（限時 5／3／1 分鐘，或達分自訂目標）
     auto* modeRow = new QHBoxLayout;
-    modeRow->addWidget(new QLabel(QStringLiteral("比賽模式")));
+    modeRow->addWidget(new QLabel(QStringLiteral("比賽模式")), 1);
     modeBox = new QComboBox;
     for (MatchMode mode : {MatchMode::TimeLimit, MatchMode::ScoreTarget}) {
         modeBox->addItem(toQString(matchModeLabel(mode)), static_cast<int>(mode));
     }
     modeBox->setCurrentIndex(modeBox->findData(static_cast<int>(MatchConfig{}.mode)));
+    setUpInput(modeBox);
     modeRow->addWidget(modeBox);
     timeLimitBox = new QComboBox;
     for (TimeMs limit : timeLimitOptions()) {
         timeLimitBox->addItem(toQString(timeLimitLabel(limit)), QVariant::fromValue<qlonglong>(limit));
     }
     timeLimitBox->setCurrentIndex(static_cast<int>(defaultTimeLimitIndex()));
+    setUpInput(timeLimitBox);
     modeRow->addWidget(timeLimitBox);
     targetScoreBox = new QSpinBox;
     targetScoreBox->setRange(kMinTargetScore, kMaxTargetScore);
     targetScoreBox->setValue(MatchConfig{}.targetScore);
     targetScoreBox->setSuffix(QStringLiteral(" 分"));
+    setUpInput(targetScoreBox);
     modeRow->addWidget(targetScoreBox);
     layout->addLayout(modeRow);
     connect(modeBox, &QComboBox::currentIndexChanged, this, &MainWindow::refreshModeWidgets);
@@ -130,23 +165,28 @@ QWidget* MainWindow::buildMenuPage() {
     // M1a：只影響人機對戰的畫面
     showAiInfoBox = new QCheckBox(QStringLiteral("顯示 AI 資訊（僅人機對戰）"));
     showAiInfoBox->setChecked(MatchConfig{}.showAiInfo);
-    layout->addWidget(showAiInfoBox, 0, Qt::AlignCenter);
-    layout->addSpacing(12);
+    showAiInfoBox->setPalette(inputColors);
+    layout->addWidget(showAiInfoBox);
+    layout->addSpacing(kMenuSectionSpacing);
 
-    auto addButton = [&](const QString& text) {
-        auto* button = new QPushButton(text);
-        button->setFixedWidth(kMenuButtonWidth);
-        layout->addWidget(button, 0, Qt::AlignCenter);
-        return button;
-    };
-    auto* vsAI = addButton(QStringLiteral("人機對戰"));
+    auto* vsAI = styled(new QPushButton(QStringLiteral("人機對戰")), "state", "ready");
     connect(vsAI, &QPushButton::clicked, this, &MainWindow::startVsAI);
-    auto* hostButton = addButton(QStringLiteral("開房（區網）"));
+    layout->addWidget(vsAI);
+    auto* lanRow = new QHBoxLayout;
+    lanRow->setSpacing(kMenuSpacing);
+    auto* hostButton = new QPushButton(QStringLiteral("開房（區網）"));
     connect(hostButton, &QPushButton::clicked, this, &MainWindow::startHost);
-    auto* joinButton = addButton(QStringLiteral("加入（區網）"));
+    lanRow->addWidget(hostButton);
+    auto* joinButton = new QPushButton(QStringLiteral("加入（區網）"));
     connect(joinButton, &QPushButton::clicked, this, &MainWindow::startJoin);
-    auto* localDev = addButton(QStringLiteral("本機雙人（開發用）"));
+    lanRow->addWidget(joinButton);
+    layout->addLayout(lanRow);
+    layout->addStretch();
+
+    // M3：只供手動測試，放在不顯眼處
+    auto* localDev = styled(new QPushButton(QStringLiteral("本機雙人（開發用）")), "state", "link");
     connect(localDev, &QPushButton::clicked, this, &MainWindow::startLocalDev);
+    layout->addWidget(localDev, 0, Qt::AlignLeft);
     return page;
 }
 
@@ -159,9 +199,6 @@ QWidget* MainWindow::buildGamePage() {
     layout->addWidget(board, 1);
 
     auto* panel = new QWidget;
-    panel->setObjectName(QStringLiteral("gamePanel"));
-    panel->setAttribute(Qt::WA_StyledBackground);
-    panel->setStyleSheet(style::gamePanelSheet());
     panel->setFixedWidth(kPanelWidth);
     auto* side = new QVBoxLayout(panel);
     side->setContentsMargins(kPanelMargin, kPanelMargin, kPanelMargin, kPanelMargin);
@@ -195,12 +232,16 @@ QWidget* MainWindow::buildWaitPage() {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
     layout->setAlignment(Qt::AlignCenter);
-    waitLabel = new QLabel;
-    waitLabel->setAlignment(Qt::AlignCenter);
-    scaleFont(waitLabel, kBannerScale);
-    layout->addWidget(waitLabel);
+    layout->setSpacing(kMenuSectionSpacing);
+    waitTitle = styled(new QLabel, "role", "headline");
+    waitTitle->setAlignment(Qt::AlignCenter);
+    layout->addWidget(waitTitle);
+    waitDetail = new QLabel;
+    waitDetail->setAlignment(Qt::AlignCenter);
+    waitDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);  // 方便複製 IP 給對手
+    layout->addWidget(waitDetail);
     auto* cancel = new QPushButton(QStringLiteral("取消"));
-    cancel->setFixedWidth(kMenuButtonWidth);
+    cancel->setFixedWidth(kCancelButtonWidth);
     layout->addWidget(cancel, 0, Qt::AlignCenter);
     connect(cancel, &QPushButton::clicked, this, [this] {
         factory.cancelPending();
@@ -235,30 +276,34 @@ void MainWindow::startLocalDev() {
 
 void MainWindow::startHost() {
     if (!factory.startHost(configFromMenu())) {
-        QMessageBox::warning(this, QStringLiteral("開房"),
-                             QStringLiteral("無法在埠 %1 開房，可能已有其他程式在使用。").arg(factory.port()));
+        warn(this, QStringLiteral("開房"),
+             QStringLiteral("無法在埠 %1 開房，可能已有其他程式在使用。").arg(factory.port()));
         return;
     }
-    waitLabel->setText(QStringLiteral("等待對手加入…\n\n本機 IP：%1\n埠：%2")
-                           .arg(SessionFactory::localAddresses())
-                           .arg(factory.hostPort()));
+    waitTitle->setText(QStringLiteral("等待對手加入…"));
+    waitDetail->setText(QStringLiteral("本機 IP：%1\n埠：%2").arg(SessionFactory::localAddresses()).arg(factory.hostPort()));
     pages->setCurrentWidget(waitPage);
 }
 
 void MainWindow::startJoin() {
-    bool ok = false;
-    const QString text = QInputDialog::getText(this, QStringLiteral("加入（區網）"), QStringLiteral("主機 IP："),
-                                               QLineEdit::Normal, lastJoinAddress, &ok)
-                             .trimmed();
-    if (!ok || text.isEmpty()) {
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("加入（區網）"));
+    dialog.setLabelText(QStringLiteral("主機 IP："));
+    dialog.setTextValue(lastJoinAddress);
+    dialog.setOkButtonText(QStringLiteral("加入"));
+    dialog.setCancelButtonText(QStringLiteral("取消"));
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    const QString text = dialog.textValue().trimmed();
+    if (!accepted || text.isEmpty()) {
         return;
     }
     if (!factory.startJoin(text)) {
-        QMessageBox::warning(this, QStringLiteral("加入"), QStringLiteral("「%1」不是正確的 IP 位址。").arg(text));
+        warn(this, QStringLiteral("加入"), QStringLiteral("「%1」不是正確的 IP 位址。").arg(text));
         return;
     }
     lastJoinAddress = text;
-    waitLabel->setText(QStringLiteral("正在連線到 %1…").arg(text));
+    waitTitle->setText(QStringLiteral("正在連線…"));
+    waitDetail->setText(QStringLiteral("主機 IP：%1").arg(text));
     pages->setCurrentWidget(waitPage);
 }
 
@@ -339,6 +384,8 @@ void MainWindow::onRematchRequested() {
     auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("重新開局"),
                                 QStringLiteral("對手想重新開局，同意嗎？\n同意後本局中止、不計勝負。"),
                                 QMessageBox::Yes | QMessageBox::No, this);
+    box->button(QMessageBox::Yes)->setText(QStringLiteral("同意"));
+    box->button(QMessageBox::No)->setText(QStringLiteral("拒絕"));
     box->setAttribute(Qt::WA_DeleteOnClose);
     connect(box, &QMessageBox::finished, this, [this, box] {
         if (session) {
@@ -430,9 +477,7 @@ void MainWindow::onRematchClicked() {
         if (isFinished(status)) {
             statusBar()->showMessage(QStringLiteral("等待對手也按「再來一局」…"));  // G4
         } else {
-            const auto answer = QMessageBox::question(this, QStringLiteral("重新開局"),
-                                                      QStringLiteral("要邀請對手重新開局嗎？"));
-            if (answer != QMessageBox::Yes) {
+            if (!confirm(this, QStringLiteral("重新開局"), QStringLiteral("要邀請對手重新開局嗎？"))) {
                 return;
             }
             statusBar()->showMessage(QStringLiteral("已送出重開邀請，等待對手回覆…"), kStatusMessageMs);  // N9
@@ -458,9 +503,7 @@ void MainWindow::onMenuClicked() {
 }
 
 bool MainWindow::confirmLeavingMatch(const QString& action) {
-    const auto answer = QMessageBox::question(
-        this, action, QStringLiteral("對局還在進行中，確定要%1嗎？本局不計勝負。").arg(action));
-    return answer == QMessageBox::Yes;
+    return confirm(this, action, QStringLiteral("對局還在進行中，確定要%1嗎？本局不計勝負。").arg(action));
 }
 
 void MainWindow::onRejected(PlayerId player, RejectReason reason, std::optional<Pos> pos) {

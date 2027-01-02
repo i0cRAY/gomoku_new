@@ -3,9 +3,12 @@
 #include <QPainterPath>
 #include <QRadialGradient>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
+#include "core/board.h"
+#include "ui/board_geometry.h"
 #include "ui/style.h"
 
 namespace {
@@ -33,6 +36,8 @@ const QPointF kHighlightOffset(-0.35, -0.4);
 constexpr double kHighlightReach = 1.5;
 constexpr double kBlackMiddle = 0.45;
 constexpr double kWhiteMiddle = 0.6;
+
+constexpr Pos kStarPoints[] = {{3, 3}, {11, 3}, {7, 7}, {3, 11}, {11, 11}};
 
 }  // namespace
 
@@ -64,6 +69,46 @@ void paintWood(QPainter& painter, const QRectF& area) {
         y += kGrainMinGap + random() * kGrainGapRange;
     }
     painter.restore();
+}
+
+QPixmap renderWood(QSize size, qreal devicePixelRatio) {
+    QPixmap wood(size * devicePixelRatio);
+    wood.setDevicePixelRatio(devicePixelRatio);
+    QPainter painter(&wood);
+    paintWood(painter, QRectF(QPointF(0, 0), QSizeF(size)));
+    return wood;
+}
+
+void paintGrid(QPainter& painter, QPointF origin, double cell) {
+    constexpr int kLast = Board::kSize - 1;
+    const auto at = [&](int x, int y) { return origin + QPointF(x, y) * cell; };
+    for (int i = 0; i <= kLast; ++i) {
+        const bool border = i == 0 || i == kLast;
+        painter.setPen(QPen(style::kGridLine, border ? style::kBorderWidth : style::kGridWidth));
+        painter.drawLine(at(i, 0), at(i, kLast));
+        painter.drawLine(at(0, i), at(kLast, i));
+    }
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(style::kGridLine);
+    for (Pos star : kStarPoints) {
+        painter.drawEllipse(at(star.x, star.y), cell * style::kStarRadius, cell * style::kStarRadius);
+    }
+}
+
+void paintCoordinates(QPainter& painter, QPointF origin, double cell) {
+    QFont font = painter.font();
+    font.setPixelSize(std::max(1, static_cast<int>(cell * style::kCoordinateFont)));
+    painter.setFont(font);
+    painter.setPen(style::kCoordinate);
+    const auto drawLabel = [&](double x, double y, const std::string& text) {
+        const QPointF center = origin + QPointF(x, y) * cell;
+        painter.drawText(QRectF(center.x() - cell / 2, center.y() - cell / 2, cell, cell), Qt::AlignCenter,
+                         QString::fromStdString(text));
+    };
+    for (int i = 0; i < Board::kSize; ++i) {
+        drawLabel(i, Board::kSize - 1 + style::kCoordinateOffset, columnLabel(i));
+        drawLabel(-style::kCoordinateOffset, i, rowLabel(i));
+    }
 }
 
 void paintStone(QPainter& painter, QPointF center, double radius, PlayerId player) {

@@ -44,8 +44,6 @@ private:
         QElapsedTimer started;
     };
 
-    void paintGrid(QPainter&, double cell);
-    void paintCoordinates(QPainter&, double cell);
     void paintLastPlaced(QPainter&, double cell);
     void paintZones(QPainter&);
     void paintClearFlash(QPainter&, double cell);

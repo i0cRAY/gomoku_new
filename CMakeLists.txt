@@ -72,6 +72,7 @@ add_library(gomoku_ui STATIC
     src/ui/board_geometry.cpp
     src/ui/board_overlay.cpp
     src/ui/board_painter.cpp
+    src/ui/board_picture.cpp
     src/ui/board_view.h
     src/ui/board_view.cpp
     src/ui/hud_model.cpp

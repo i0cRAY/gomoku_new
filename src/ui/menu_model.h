@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "core/board.h"
 #include "core/config.h"
 #include "core/types.h"
 
@@ -20,6 +21,13 @@ std::string timeLimitLabel(TimeMs);
 std::string matchModeLabel(MatchMode);
 std::vector<SkillId> skillOptions();            // U7：開放的技能，依顯示順序（炸彈暫停使用，S1b）
 std::string skillDescription(SkillId, const SkillConfig&);  // U7：效果說明與冷卻時間
+// U7：效果示意圖。用 board 左上角的 size × size 格，zone 是黑方禁區；各技能的 size 相同
+struct SkillDiagram {
+    int size = 0;
+    Board board;
+    std::vector<Pos> zone;
+};
+SkillDiagram skillDiagram(SkillId, const SkillConfig&);
 std::string countdownText(TimeMs remaining);    // G2：3、2、1
 std::string resultText(GameStatus);             // U6：勝方或和局；未結束時為空字串
 bool isFinished(GameStatus);

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "ui/board_overlay.h"
+
 namespace {
 
 constexpr TimeMs kMinRegenInterval = 500;   // spec §4
@@ -86,6 +88,31 @@ std::string skillDescription(SkillId skill, const SkillConfig& config) {
         }
     }
     return {};
+}
+
+SkillDiagram skillDiagram(SkillId skill, const SkillConfig& config) {
+    SkillDiagram diagram;
+    const int half = std::max(config.zoneRadius, config.destroyRadius) + 1;  // 範圍外留一圈
+    diagram.size = half * 2 + 1;
+    const Pos center{half, half};
+    // 範圍外的兩顆棋子，表示不受影響
+    diagram.board.set({0, 1}, Cell::White);
+    diagram.board.set({diagram.size - 1, diagram.size - 2}, Cell::Black);
+
+    const auto area = [&](int radius) { return areaCells(center, SkillArea{radius, radius}); };
+    if (skill == SkillId::Dominate) {
+        diagram.board.set(center, Cell::Black);
+        for (Pos p : area(config.zoneRadius)) {
+            if (p != center) {  // SZ2：不含中心
+                diagram.zone.push_back(p);
+            }
+        }
+    } else if (skill == SkillId::Destroy) {
+        for (Pos p : area(config.destroyRadius)) {
+            diagram.board.set(p, Cell::Destroyed);
+        }
+    }
+    return diagram;
 }
 
 std::string countdownText(TimeMs remaining) {
