@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 
 #include "core/types.h"
 
@@ -32,3 +33,7 @@ private:
     double originX;
     double originY;
 };
+
+// U1：座標文字。x = 0–14 為 A–O；y = 0–14 為 15–1（B1：y = 0 在最上面）
+std::string columnLabel(int x);
+std::string rowLabel(int y);

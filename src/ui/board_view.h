@@ -44,13 +44,18 @@ private:
         QElapsedTimer started;
     };
 
-    void paintZones(QPainter&, double cell);
+    void paintGrid(QPainter&, double cell);
+    void paintCoordinates(QPainter&, double cell);
+    void paintLastPlaced(QPainter&, double cell);
+    void paintZones(QPainter&);
     void paintClearFlash(QPainter&, double cell);
-    void paintSkillPreview(QPainter&, double cell);
+    void paintSkillPreview(QPainter&);
     void paintExplosion(QPainter&);
     void startAnimation();
 
     PlayerView view;
+    std::vector<Pos> lastPlaced;  // U1：畫紅點的棋子
+    QPixmap wood;                 // 木紋，大小改變時才重畫
     std::vector<Flash> flashes;
     std::vector<ClearedLine> clearing;  // U11：正在閃的連線（棋子已從棋盤移除）
     QElapsedTimer clearingStarted;

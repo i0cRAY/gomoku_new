@@ -701,6 +701,9 @@ NetworkManager 只負責連線本身：主機只接受一位對手（握手完�
 - `HudView`（QWidget）：自己的能量條（10 格，最後一格依比例部分填滿）、自己所選技能的按鈕與能量是否足夠（≥ 3）、霸道次數或摧毀已用（用過後按鈕變灰）。能量條用 `paintEvent` 自己畫，不用 `QProgressBar`，才能畫出 10 格分段加部分填滿的樣子。可設為唯讀模式，給 M1a 的 AI HUD 使用（U10）。
 - `ScoreBoard`（QWidget）：雙方分數與剩餘時間或目標分數；延長賽中標示「延長賽」與延長賽剩餘時間（U8）。
 - `MainWindow`：主選單（人機 / 開房 / 加入）、設定（回能間隔、比賽模式、顯示 AI 資訊）、技能選擇畫面（spec U7，含回主選單）、對局中的「再來一局」／「回主選單」按鈕與確認視窗（U12）、重開邀請對話框（N9）、結束畫面。
+- 樣式：木頭色只用在棋盤，其餘是墨黑與米白；朱紅只用來標示重點（最後一手、選中的技能、拒絕與消除的提示、摧毀的預覽）。顏色與棋子、格線等比例集中在 `ui/style.h`，元件不自己寫色碼。不用漸層背景、發光與大圓角。
+- `board_painter`（`src/ui/board_painter.h`）：木紋、格線、棋子、已摧毀格子與禁區底色的畫法，`BoardView` 和技能選擇的示意圖共用。木紋由固定 seed 的亂數產生，同樣大小每次都一樣；`BoardView` 只在大小改變時重畫木紋並存成 `QPixmap`，動畫播放時不重算。
+- 最後一手（U1）由 `board_overlay` 的 `updateLastPlaced` 比對前後兩次 `PlayerView` 的棋盤得到，不新增 signal、不改網路封包。
 - UI 收到 `stateChanged` 後呼叫 `viewFor(自己)` 重畫，不自己保存遊戲狀態。
 - `MainWindow` 只管畫面：透過 `SessionFactory`（§4.11）開始一局，只依賴 `GameSession` 介面。
 
@@ -805,7 +808,7 @@ gomoku-rt/
 |core|GoogleTest。時間直接給數字，例如 `advance(s, 0, 4500)`|
 |app|GoogleTest + QtCore（`QCoreApplication`，不開視窗）。不用 GameClock，手動指定時間呼叫 `submit` / `tick`|
 |net|protocol 編解碼用單元測試；連線行為用 localhost 的整合測試|
-|ui|手動測試，清單在 `tasks.md`|
+|ui|位置、文字、動畫影格等純計算與木紋用單元測試；畫面手動測試，清單在 `tasks.md`|
 |架構|`tests/arch` 掃描 `src/` 的 include，對照白名單（§2.2 AR1–AR6）|
 |AI|棋型與評分用單元測試（用小盤面字串建立棋盤，`#` 表示已摧毀的格子）；外加 AI 對 AI 的煙霧測試（限時、達分各 50 場）。AI 強化（Phase 7）另外用 `ai_arena` 和凍結的前一版對打（spec §11），不放進 ctest；ctest 只跑 4 場確認工具能正常結束|
 

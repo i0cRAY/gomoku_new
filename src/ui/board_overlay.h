@@ -36,6 +36,9 @@ double zoneOpacity(const ZoneCell&, TimeMs now, TimeMs duration);
 std::string clearedScoreText(const std::vector<ClearedLine>&);
 // U11：「+N」文字顯示的位置（第一條線中間那顆）
 std::optional<Pos> clearedLabelCell(const std::vector<ClearedLine>&);
+// U1：最後一手的標記。before → after 之間有新棋子時換成那些棋子（依 y、x 排序），
+// 沒有時保留 previous 裡還在盤上的棋子
+std::vector<Pos> updateLastPlaced(const std::vector<Pos>& previous, const Board& before, const Board& after);
 // U13：before → after 之間新變成已摧毀的格子（依 y、x 排序）
 std::vector<Pos> newlyDestroyedCells(const Board& before, const Board& after);
 // U13：爆炸開始後經過 elapsed 毫秒要畫的影格；播完（或時間為負）時為 nullopt

@@ -2,6 +2,7 @@
 
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QUrl>
 
 #include <algorithm>
@@ -10,6 +11,8 @@
 #include "core/board.h"
 #include "ui/board_geometry.h"
 #include "ui/board_overlay.h"
+#include "ui/board_painter.h"
+#include "ui/style.h"
 
 // U13、U14：爆炸、大笑與靜音的資源檔編在靜態函式庫裡，要手動初始化，否則連結時會被丟掉。
 // Q_INIT_RESOURCE 不能放在具名或匿名 namespace 裡
@@ -21,26 +24,12 @@ static void initEffectResources() {
 
 namespace {
 
-const QColor kBoardColor(220, 179, 92);
-const QColor kLineColor(40, 30, 20);
-const QColor kBlackStone(20, 20, 20);
-const QColor kWhiteStone(245, 245, 240);
-const QColor kWhiteStoneOutline(120, 120, 120);
-const QColor kClearHighlight(220, 30, 30);
-const QColor kRejectFlash(230, 40, 40);
-const QColor kDestroyedFill(70, 60, 55);
-const QColor kDestroyedMark(120, 105, 95);
-const QColor kBlackZone(40, 90, 200);      // 黑方的禁區（限制白方）
-const QColor kWhiteZone(200, 60, 160);     // 白方的禁區（限制黑方）
-const QColor kSkillPreview(200, 30, 30);
-
-constexpr double kStoneRadius = 0.45;     // 以格距為單位
-constexpr double kStarRadius = 0.1;
-constexpr double kClearRingRadius = 0.5;
+constexpr double kClearRingRadius = 0.5;  // 以格距為單位
 constexpr double kClearRingWidth = 0.08;
-constexpr int kZoneMaxAlpha = 110;
 constexpr int kPreviewAlpha = 70;
 constexpr double kScoreFontScale = 0.6;   // 以格距為單位
+constexpr double kScoreOutline = 0.16;
+constexpr double kScoreLift = 0.78;       // 文字底線在連線上方多遠
 constexpr int kFlashDurationMs = 400;
 constexpr int kAnimationIntervalMs = 16;
 constexpr int kRejectFlashMaxAlpha = 170;
@@ -51,6 +40,12 @@ constexpr std::array<Pos, 5> kStarPoints{{{3, 3}, {11, 3}, {7, 7}, {3, 11}, {11,
 
 QPointF toQt(BoardGeometry::Point p) {
     return QPointF(p.x, p.y);
+}
+
+QRectF cellBox(const BoardGeometry& g, Pos p) {
+    const QPointF c = toQt(g.cellCenter(p));
+    const double cell = g.cellSize();
+    return QRectF(c.x() - cell / 2, c.y() - cell / 2, cell, cell);
 }
 
 }  // namespace
@@ -118,6 +113,7 @@ void BoardView::setView(const PlayerView& newView) {
         laughStarted.reset();
         laughSound.stop();
     }
+    lastPlaced = updateLastPlaced(lastPlaced, view.board, newView.board);
     view = newView;
     update();
 }
@@ -158,38 +154,31 @@ QSize BoardView::minimumSizeHint() const {
 void BoardView::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), kBoardColor);
+
+    const qreal ratio = devicePixelRatioF();
+    if (wood.size() != size() * ratio) {
+        wood = QPixmap(size() * ratio);
+        wood.setDevicePixelRatio(ratio);
+        QPainter woodPainter(&wood);
+        paintWood(woodPainter, QRectF(rect()));
+    }
+    painter.drawPixmap(0, 0, wood);
 
     const BoardGeometry g(width(), height());
     const double cell = g.cellSize();
+    paintGrid(painter, cell);
+    paintCoordinates(painter, cell);
 
-    // 格線
-    painter.setPen(QPen(kLineColor, 1.0));
-    for (int i = 0; i < Board::kSize; ++i) {
-        painter.drawLine(toQt(g.cellCenter({i, 0})), toQt(g.cellCenter({i, Board::kSize - 1})));
-        painter.drawLine(toQt(g.cellCenter({0, i})), toQt(g.cellCenter({Board::kSize - 1, i})));
-    }
-    painter.setBrush(kLineColor);
-    for (Pos star : kStarPoints) {
-        painter.drawEllipse(toQt(g.cellCenter(star)), cell * kStarRadius, cell * kStarRadius);
-    }
-
-    // B4、U9：已摧毀的格子畫成深色方塊加叉
+    // B4、U9：已摧毀的格子
     for (int y = 0; y < Board::kSize; ++y) {
         for (int x = 0; x < Board::kSize; ++x) {
-            if (view.board.at({x, y}) != Cell::Destroyed) {
-                continue;
+            if (view.board.at({x, y}) == Cell::Destroyed) {
+                paintDestroyedCell(painter, cellBox(g, {x, y}));
             }
-            const QPointF c = toQt(g.cellCenter({x, y}));
-            const QRectF box(c.x() - cell / 2, c.y() - cell / 2, cell, cell);
-            painter.fillRect(box, kDestroyedFill);
-            painter.setPen(QPen(kDestroyedMark, 1.5));
-            painter.drawLine(box.topLeft(), box.bottomRight());
-            painter.drawLine(box.topRight(), box.bottomLeft());
         }
     }
 
-    paintZones(painter, cell);
+    paintZones(painter);
 
     // 棋子
     for (int y = 0; y < Board::kSize; ++y) {
@@ -198,25 +187,24 @@ void BoardView::paintEvent(QPaintEvent*) {
             if (c != Cell::Black && c != Cell::White) {
                 continue;
             }
-            painter.setPen(c == Cell::Black ? QPen(kBlackStone) : QPen(kWhiteStoneOutline, 1.0));
-            painter.setBrush(c == Cell::Black ? kBlackStone : kWhiteStone);
-            painter.drawEllipse(toQt(g.cellCenter({x, y})), cell * kStoneRadius, cell * kStoneRadius);
+            paintStone(painter, toQt(g.cellCenter({x, y})), cell * style::kStoneRadius,
+                       c == Cell::Black ? PlayerId::Black : PlayerId::White);
         }
     }
 
+    paintLastPlaced(painter, cell);
     paintClearFlash(painter, cell);
     paintExplosion(painter);
-    paintSkillPreview(painter, cell);
+    paintSkillPreview(painter);
 
     // P6：被拒絕的格子閃紅色，逐漸淡出
     painter.setPen(Qt::NoPen);
     for (const Flash& f : flashes) {
         const double remaining = 1.0 - static_cast<double>(f.started.elapsed()) / kFlashDurationMs;
-        QColor color = kRejectFlash;
+        QColor color = style::kAccent;
         color.setAlpha(static_cast<int>(kRejectFlashMaxAlpha * std::clamp(remaining, 0.0, 1.0)));
         painter.setBrush(color);
-        const QPointF center = toQt(g.cellCenter(f.pos));
-        painter.drawRect(QRectF(center.x() - cell / 2, center.y() - cell / 2, cell, cell));
+        painter.drawRect(cellBox(g, f.pos));
     }
 }
 
@@ -243,18 +231,58 @@ void BoardView::leaveEvent(QEvent*) {
     update();
 }
 
+void BoardView::paintGrid(QPainter& painter, double cell) {
+    const BoardGeometry g(width(), height());
+    constexpr int kLast = Board::kSize - 1;
+    for (int i = 0; i <= kLast; ++i) {
+        const bool border = i == 0 || i == kLast;
+        painter.setPen(QPen(style::kGridLine, border ? style::kBorderWidth : style::kGridWidth));
+        painter.drawLine(toQt(g.cellCenter({i, 0})), toQt(g.cellCenter({i, kLast})));
+        painter.drawLine(toQt(g.cellCenter({0, i})), toQt(g.cellCenter({kLast, i})));
+    }
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(style::kGridLine);
+    for (Pos star : kStarPoints) {
+        painter.drawEllipse(toQt(g.cellCenter(star)), cell * style::kStarRadius, cell * style::kStarRadius);
+    }
+}
+
+// U1：下方 A–O、左側 15–1
+void BoardView::paintCoordinates(QPainter& painter, double cell) {
+    const BoardGeometry g(width(), height());
+    QFont font = painter.font();
+    font.setPixelSize(std::max(1, static_cast<int>(cell * style::kCoordinateFont)));
+    painter.setFont(font);
+    painter.setPen(style::kCoordinate);
+    const auto drawLabel = [&](QPointF center, const std::string& text) {
+        painter.drawText(QRectF(center.x() - cell / 2, center.y() - cell / 2, cell, cell), Qt::AlignCenter,
+                         QString::fromStdString(text));
+    };
+    for (int i = 0; i < Board::kSize; ++i) {
+        drawLabel(toQt(g.cellCenter({i, Board::kSize - 1})) + QPointF(0, cell * style::kCoordinateOffset),
+                  columnLabel(i));
+        drawLabel(toQt(g.cellCenter({0, i})) - QPointF(cell * style::kCoordinateOffset, 0), rowLabel(i));
+    }
+}
+
+void BoardView::paintLastPlaced(QPainter& painter, double cell) {
+    const BoardGeometry g(width(), height());
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(style::kAccent);
+    for (Pos p : lastPlaced) {
+        painter.drawEllipse(toQt(g.cellCenter(p)), cell * style::kLastPlacedRadius, cell * style::kLastPlacedRadius);
+    }
+}
+
 // U9：禁區依所屬方上色，隨剩餘時間漸淡；U14：再疊上大笑動畫（之後畫的棋子會蓋住有子的格子）
-void BoardView::paintZones(QPainter& painter, double cell) {
+void BoardView::paintZones(QPainter& painter) {
     const BoardGeometry g(width(), height());
     const QPixmap* laugh = laughStarted ? &laughFrames[laughFrame(laughStarted->elapsed())] : nullptr;
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     for (const ZoneCell& zone : view.zones) {
-        QColor color = zone.owner == PlayerId::Black ? kBlackZone : kWhiteZone;
-        color.setAlpha(static_cast<int>(kZoneMaxAlpha * zoneOpacity(zone, view.now, zoneDuration)));
-        const QPointF c = toQt(g.cellCenter(zone.pos));
-        const QRectF box(c.x() - cell / 2, c.y() - cell / 2, cell, cell);
-        painter.fillRect(box, color);
+        const QRectF box = cellBox(g, zone.pos);
+        paintZoneCell(painter, box, zone.owner, zoneOpacity(zone, view.now, zoneDuration));
         if (laugh) {
             painter.drawPixmap(box, *laugh, QRectF(laugh->rect()));
         }
@@ -272,15 +300,13 @@ void BoardView::paintClearFlash(QPainter& painter, double cell) {
         std::clamp(1.0 - static_cast<double>(clearingStarted.elapsed()) / kClearFlashDurationMs, 0.0, 1.0);
     const int alpha = static_cast<int>(255 * remaining);
     for (const ClearedLine& line : clearing) {
-        QColor stone = line.owner == PlayerId::Black ? kBlackStone : kWhiteStone;
-        stone.setAlpha(alpha);
-        QColor ring = kClearHighlight;
+        QColor ring = style::kAccent;
         ring.setAlpha(alpha);
         for (Pos p : line.stones) {
             const QPointF c = toQt(g.cellCenter(p));
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(stone);
-            painter.drawEllipse(c, cell * kStoneRadius, cell * kStoneRadius);
+            painter.setOpacity(remaining);
+            paintStone(painter, c, cell * style::kStoneRadius, line.owner);
+            painter.setOpacity(1.0);
             painter.setBrush(Qt::NoBrush);
             painter.setPen(QPen(ring, cell * kClearRingWidth));
             painter.drawEllipse(c, cell * kClearRingRadius, cell * kClearRingRadius);
@@ -290,27 +316,30 @@ void BoardView::paintClearFlash(QPainter& painter, double cell) {
         QFont font = painter.font();
         font.setPixelSize(std::max(1, static_cast<int>(cell * kScoreFontScale)));
         font.setBold(true);
-        painter.setFont(font);
-        QColor text = kClearHighlight;
-        text.setAlpha(alpha);
-        painter.setPen(text);
+        const QString score = QString::fromStdString(clearedScoreText(clearing));
+        const QFontMetricsF metrics(font);
         const QPointF c = toQt(g.cellCenter(*label));
-        painter.drawText(QRectF(c.x() - cell * 2, c.y() - cell * 1.5, cell * 4, cell), Qt::AlignCenter,
-                         QString::fromStdString(clearedScoreText(clearing)));
+        QPainterPath text;
+        text.addText(QPointF(c.x() - metrics.horizontalAdvance(score) / 2, c.y() - cell * kScoreLift), font, score);
+        // 文字可能落在黑棋、白棋或木紋上，加淺色外框才都看得清楚
+        painter.setOpacity(remaining);
+        painter.strokePath(text, QPen(style::kWhiteStoneLight, cell * kScoreOutline, Qt::SolidLine, Qt::RoundCap,
+                                      Qt::RoundJoin));
+        painter.fillPath(text, style::kAccent);
+        painter.setOpacity(1.0);
     }
 }
 
 // U3：炸彈、摧毀選目標時，預覽滑鼠所在位置的範圍
-void BoardView::paintSkillPreview(QPainter& painter, double cell) {
+void BoardView::paintSkillPreview(QPainter& painter) {
     if (!previewArea || !hover) {
         return;
     }
     const BoardGeometry g(width(), height());
-    QColor color = kSkillPreview;
+    QColor color = style::kAccent;
     color.setAlpha(kPreviewAlpha);
     for (Pos p : areaCells(*hover, *previewArea)) {
-        const QPointF c = toQt(g.cellCenter(p));
-        painter.fillRect(QRectF(c.x() - cell / 2, c.y() - cell / 2, cell, cell), color);
+        painter.fillRect(cellBox(g, p), color);
     }
 }
 

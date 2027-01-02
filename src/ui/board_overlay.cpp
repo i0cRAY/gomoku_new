@@ -1,6 +1,7 @@
 #include "ui/board_overlay.h"
 
 #include <algorithm>
+#include <iterator>
 #include <numeric>
 
 #include "core/board.h"
@@ -8,6 +9,10 @@
 namespace {
 
 constexpr TimeMs kMsPerSecond = 1000;
+
+bool isStone(Cell c) {
+    return c == Cell::Black || c == Cell::White;
+}
 
 }  // namespace
 
@@ -54,6 +59,23 @@ std::optional<Pos> clearedLabelCell(const std::vector<ClearedLine>& lines) {
     std::vector<Pos> stones = lines.front().stones;
     std::sort(stones.begin(), stones.end(), [](Pos a, Pos b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
     return stones[stones.size() / 2];
+}
+
+std::vector<Pos> updateLastPlaced(const std::vector<Pos>& previous, const Board& before, const Board& after) {
+    std::vector<Pos> placed;
+    for (int y = 0; y < Board::kSize; ++y) {
+        for (int x = 0; x < Board::kSize; ++x) {
+            if (isStone(after.at({x, y})) && after.at({x, y}) != before.at({x, y})) {
+                placed.push_back({x, y});
+            }
+        }
+    }
+    if (!placed.empty()) {
+        return placed;
+    }
+    std::copy_if(previous.begin(), previous.end(), std::back_inserter(placed),
+                 [&](Pos p) { return isStone(after.at(p)); });
+    return placed;
 }
 
 std::vector<Pos> newlyDestroyedCells(const Board& before, const Board& after) {

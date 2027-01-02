@@ -59,3 +59,10 @@ TEST(BoardGeometryTest, U13_BoardAreaIncludesMargin) {
     EXPECT_DOUBLE_EQ(wide.boardArea().y, 0.0);
     EXPECT_DOUBLE_EQ(wide.boardArea().side, 600.0);
 }
+
+TEST(BoardGeometryTest, U1_CoordinateLabels) {
+    EXPECT_EQ(columnLabel(0), "A");
+    EXPECT_EQ(columnLabel(14), "O");
+    EXPECT_EQ(rowLabel(0), "15");  // B1：y = 0 在最上面
+    EXPECT_EQ(rowLabel(14), "1");
+}

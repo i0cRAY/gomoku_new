@@ -39,3 +39,11 @@ std::optional<Pos> BoardGeometry::pixelToCell(double x, double y) const {
     }
     return p;
 }
+
+std::string columnLabel(int x) {
+    return std::string(1, static_cast<char>('A' + x));
+}
+
+std::string rowLabel(int y) {
+    return std::to_string(Board::kSize - y);
+}

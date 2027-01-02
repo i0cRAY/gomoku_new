@@ -71,6 +71,7 @@ target_link_libraries(gomoku_compose PUBLIC gomoku_app gomoku_net gomoku_platfor
 add_library(gomoku_ui STATIC
     src/ui/board_geometry.cpp
     src/ui/board_overlay.cpp
+    src/ui/board_painter.cpp
     src/ui/board_view.h
     src/ui/board_view.cpp
     src/ui/hud_model.cpp
@@ -200,6 +201,7 @@ if(BUILD_TESTING)
         tests/ui/board_input_test.cpp
         tests/ui/menu_model_test.cpp
         tests/ui/board_overlay_test.cpp
+        tests/ui/board_painter_test.cpp
     )
     target_link_libraries(ui_tests PRIVATE gomoku_ui GTest::gtest_main)
     gtest_discover_tests(ui_tests)

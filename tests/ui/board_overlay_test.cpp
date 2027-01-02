@@ -153,3 +153,42 @@ TEST(BoardOverlayTest, U13_U14_AudioKeepAliveDuringCountdownAndRunning) {
         EXPECT_FALSE(audioKeepAlive(view));
     }
 }
+
+// ---- U1：最後一手 ----
+
+TEST(BoardOverlayTest, U1_LastPlacedIsTheNewStone) {
+    Board before;
+    before.set({3, 3}, Cell::Black);
+    Board after = before;
+    after.set({4, 4}, Cell::White);
+    EXPECT_EQ(updateLastPlaced({{3, 3}}, before, after), (std::vector<Pos>{{4, 4}}));
+}
+
+TEST(BoardOverlayTest, U1_LastPlacedMarksAllStonesAddedTogether) {
+    Board after;
+    after.set({4, 4}, Cell::White);
+    after.set({9, 2}, Cell::Black);
+    EXPECT_EQ(updateLastPlaced({}, Board{}, after), (std::vector<Pos>{{9, 2}, {4, 4}}));  // 依 y、x 排序
+}
+
+TEST(BoardOverlayTest, U1_LastPlacedStaysWithoutNewStones) {
+    Board board;
+    board.set({3, 3}, Cell::Black);
+    EXPECT_EQ(updateLastPlaced({{3, 3}}, board, board), (std::vector<Pos>{{3, 3}}));
+}
+
+TEST(BoardOverlayTest, U1_LastPlacedClearedWhenStoneDisappears) {
+    Board before;
+    before.set({3, 3}, Cell::Black);
+    before.set({4, 4}, Cell::White);
+    Board cleared = before;
+    cleared.set({3, 3}, Cell::Empty);
+    EXPECT_TRUE(updateLastPlaced({{3, 3}}, before, cleared).empty());  // 消除、再來一局
+    Board destroyed = before;
+    destroyed.set({3, 3}, Cell::Destroyed);
+    EXPECT_TRUE(updateLastPlaced({{3, 3}}, before, destroyed).empty());
+    // 對手下在別處就連成五子並立刻消除：盤面沒有新棋子，原本的標記還在就保留
+    Board otherCleared = before;
+    otherCleared.set({4, 4}, Cell::Empty);
+    EXPECT_EQ(updateLastPlaced({{3, 3}}, before, otherCleared), (std::vector<Pos>{{3, 3}}));
+}
